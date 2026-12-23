@@ -5,21 +5,10 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_PASSWORD: postgres
-        ports: ["5432:5432"]
-        options: --health-cmd pg_isready --health-interval 5s --health-retries 10
-    env:
-      SANDBOX_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: 10.0.x
       - uses: astral-sh/setup-uv@v5
+      - run: docker pull -q mcr.microsoft.com/dotnet/sdk:10.0 && docker pull -q postgres:16
       - run: uv sync --locked
       - run: uv run ruff check .
       - run: uv run ruff format --check .

@@ -3,7 +3,6 @@
 import argparse
 import asyncio
 import json
-import os
 import sys
 import uuid
 from pathlib import Path
@@ -86,11 +85,6 @@ def main() -> None:
     run.add_argument("--max-attempts", type=int, default=3)
     run.add_argument("--out", type=Path, default=Path("out"))
     run.add_argument("--yes", action="store_true", help="Approve the plan without asking")
-    run.add_argument(
-        "--allow-unsafe-execution",
-        action="store_true",
-        help="Required for live models: generated code will be executed on this machine",
-    )
     resume = commands.add_parser("resume", help="Continue a paused or interrupted run")
     resume.add_argument("run_id")
     resume.add_argument("--yes", action="store_true")
@@ -99,11 +93,6 @@ def main() -> None:
     if arguments.command == "run":
         if arguments.max_attempts < 1:
             parser.error("--max-attempts must be at least 1")
-        if arguments.model != "replay" and not arguments.allow_unsafe_execution:
-            parser.error(
-                "a live model's code would be executed on this machine. Run inside a disposable "
-                "container or VM and add --allow-unsafe-execution."
-            )
         run_id = uuid.uuid4().hex[:8]
         settings = {
             "project": str(arguments.project.resolve()),
@@ -120,8 +109,6 @@ def main() -> None:
             parser.error(f"unknown run: {run_id}")
         settings = json.loads(path.read_text())
 
-    if not os.environ.get("SANDBOX_DATABASE_URL"):
-        print("SANDBOX_DATABASE_URL is not set: SQL will be generated but not executed.")
     print(f"Run {run_id}")
     try:
         code = asyncio.run(execute(settings, run_id, resume=arguments.command == "resume", auto_approve=arguments.yes))

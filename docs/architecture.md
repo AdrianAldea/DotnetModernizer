@@ -53,16 +53,18 @@ The report never says just "passed". It states the evidence.
 
 ## Security
 
-- The sandbox server gets an environment allowlist, so generated code never sees model API keys. A test checks this.
+- Generated code runs only in throwaway containers without network, host files, root or capabilities, and with CPU, memory, process, time and output limits ([ADR 4](adr/0004-container-sandbox.md)). `tests/test_sandbox.py` attacks it.
+- The sandbox server gets an environment allowlist, and containers get no host variables, so generated code never sees model API keys. A test checks this.
 - The analysis server receives text only. It has no file or network tools.
 - Models choose no file names. Targets come from `modernizer.json`.
 - Source code is untrusted: comments may contain prompt injection. The prompt treats it as data, and every result must still pass verification.
-- **The sandbox is not a security boundary.** Generated code runs as your user with network access. `policy.py` is a filter that can be bypassed. Container isolation is the first roadmap item, and live models need an explicit flag until then.
+- `policy.py` is a filter that can be bypassed. It gives early, clear feedback; the container is the boundary. Containers share the host kernel, so use a VM if you need protection from kernel exploits.
 
 ## Known limits
 
 - Dependencies are matched by name, not by real symbol resolution. A property that shares a type's name creates an extra dependency, and possibly a false cycle.
 - One file maps to one file. The tool does not split or merge files, and file names must be unique.
 - Only top-level `*.cs` and `*.sql` files are read. `.csproj`, `web.config`, Razor and WebForms are not handled.
+- Candidates can use only the base class library, because the sandbox cannot download NuGet packages.
 - Behavior checks need legacy code that compiles on .NET 10, which means pure logic without `System.Web`.
 - `OrderRepository` is compiled but not run against PostgreSQL yet.

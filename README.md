@@ -6,11 +6,11 @@ Built with Python, LangGraph, MCP and retrieval over migration notes.
 
 ## Quick start (WSL or Linux)
 
-You need [uv](https://docs.astral.sh/uv/), the .NET 10 SDK, Docker and `psql` (`sudo apt install postgresql-client`).
+You need [uv](https://docs.astral.sh/uv/) and Docker. The .NET SDK and PostgreSQL run in containers.
 
 ```bash
-docker compose up -d
-export SANDBOX_DATABASE_URL=postgresql://postgres:postgres@localhost:5433/postgres
+docker pull mcr.microsoft.com/dotnet/sdk:10.0
+docker pull postgres:16
 uv sync
 uv run modernizer run samples/legacy-orders
 ```
@@ -28,12 +28,12 @@ The recorded answers test the pipeline. They say nothing about how well a real m
 
 ## Use a live model
 
-**A live model's code is executed on your machine.** Use a disposable VM or container with nothing valuable in it.
+The model's code runs only in throwaway containers without network, host files or root. See [ADR 4](docs/adr/0004-container-sandbox.md) for the limits of this protection.
 
 ```bash
 uv sync --extra anthropic            # or: azure, ollama
 export ANTHROPIC_API_KEY=...
-uv run modernizer run samples/legacy-orders --model anthropic:claude-sonnet-5-6 --allow-unsafe-execution
+uv run modernizer run samples/legacy-orders --model anthropic:claude-sonnet-5-6
 ```
 
 ## Commands

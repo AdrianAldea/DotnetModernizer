@@ -1,15 +1,14 @@
-"""MCP server: compiles and executes candidate code.
+"""MCP server: compiles and executes candidate code in throwaway containers.
 
-This is the only component that runs generated code. The client starts it with a minimal environment
-(no model API keys). It is process isolation only, NOT a security boundary: see docs/architecture.md.
+This is the only component that runs generated code. Every call starts a new container without network,
+host files, root or capabilities, and removes it afterwards: see docs/adr/0004-container-sandbox.md.
 """
 
 import asyncio
-import os
+import contextlib
+import io
 import re
-import shutil
-import signal
-import tempfile
+import tarfile
 import uuid
 from pathlib import Path
 from typing import Any
@@ -17,8 +16,47 @@ from typing import Any
 from mcp.server import MCPServer
 
 server = MCPServer("modernizer-sandbox")
-_BUILD_TIMEOUT = 180
-_RUN_TIMEOUT = 30
+DOTNET_IMAGE = "mcr.microsoft.com/dotnet/sdk:10.0"
+POSTGRES_IMAGE = "postgres:16"
+_DOTNET_USER = 1654  # the "app" user of the .NET images
+_POSTGRES_USER = 999  # the "postgres" user of the PostgreSQL image
+_TIMEOUT = 300  # for a whole container; the scripts below set shorter limits per step
+_OUTPUT_LIMIT = 1_000_000
+
+# Exit codes of the scripts. Any other code means that the sandbox itself failed, not the candidate.
+_BUILD_FAILED = 100
+_RUN_FAILED = 101
+_KILLED = 137
+
+_LIMITS = (
+    "--network=none", "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges",
+    "--memory=2g", "--memory-swap=2g", "--cpus=2", "--pids-limit=256",
+)  # fmt: skip
+
+_BUILD = f"""
+timeout -s KILL 180 dotnet build -nologo -v q -p:UseSharedCompilation=false -o artifacts > /tmp/build.log 2>&1
+code=$?
+if [ $code -ne 0 ]; then cat /tmp/build.log; echo "dotnet build exited with code $code"; exit {_BUILD_FAILED}; fi
+"""
+_RUN = f"""
+timeout -s KILL 30 dotnet artifacts/Candidate.dll cases.json
+code=$?
+if [ $code -ne 0 ]; then echo "Harness exited with code $code (137 means killed by a limit)"; exit {_RUN_FAILED}; fi
+"""
+# Candidates run as a role that is not a superuser, so they cannot read files or start programs through
+# PostgreSQL. \restrict makes psql refuse its own commands, such as \! which starts a shell.
+_SQL = f"""
+set -e
+export PGHOST=/tmp
+initdb -D /tmp/data -U postgres -A trust -E UTF8 --locale=en_US.utf8 --no-sync > /tmp/setup.log
+pg_ctl -D /tmp/data -o "-c listen_addresses='' -k /tmp -c fsync=off" -l /tmp/server.log -w start > /tmp/setup.log
+psql -X -q -U postgres -c "CREATE ROLE candidate LOGIN" -c "CREATE DATABASE candidate OWNER candidate"
+key=$(tr -d - < /proc/sys/kernel/random/uuid)
+for file in *.sql; do
+    timeout -s KILL 30 psql -X -q -1 -v ON_ERROR_STOP=1 -U candidate -c "\\restrict $key" -f "$file" \\
+        || exit {_RUN_FAILED}
+done
+"""
 _PROJECT = """<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
@@ -33,60 +71,89 @@ _PROJECT = """<Project Sdk="Microsoft.NET.Sdk">
 """
 
 
-async def _run(*command: str, cwd: str | None = None, timeout: int, env: dict | None = None) -> tuple[int, str]:
-    process = await asyncio.create_subprocess_exec(
-        *command,
-        cwd=cwd,
-        env=env,
-        stdin=asyncio.subprocess.DEVNULL,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.STDOUT,
-        start_new_session=True,
-    )
+def _archive(files: dict[str, str]) -> bytes:
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w") as archive:
+        for name, content in files.items():
+            if Path(name).name != name:
+                raise ValueError(f"File names must not contain a path: {name}")
+            data = content.encode()
+            entry = tarfile.TarInfo(name)
+            entry.size = len(data)
+            archive.addfile(entry, io.BytesIO(data))
+    return buffer.getvalue()
+
+
+async def _container(image: str, user: int, script: str, files: dict[str, str]) -> tuple[int, str]:
+    """Run a bash script next to `files` in a new container and return (exit code, output).
+
+    The files travel over stdin, so nothing from the host is mounted. The script's stdout and stderr both
+    arrive on stdout, which leaves stderr for errors of Docker itself.
+    """
+    archive = _archive(files)
+    name = f"modernizer-{uuid.uuid4().hex[:12]}"
+    tmpfs = f"uid={user},gid={user},mode=700,size=1g"
     try:
-        output, _ = await asyncio.wait_for(process.communicate(), timeout)
+        process = await asyncio.create_subprocess_exec(
+            "docker", "run", "--rm", "-i", f"--name={name}", "--pull=never", "--log-driver=none", *_LIMITS,
+            f"--user={user}:{user}", f"--tmpfs=/work:{tmpfs}", f"--tmpfs=/tmp:{tmpfs}", "--workdir=/work",
+            "--env=HOME=/tmp", "--env=DOTNET_CLI_TELEMETRY_OPTOUT=1", "--env=DOTNET_NOLOGO=1",
+            "--env=DOTNET_CLI_UI_LANGUAGE=en", "--env=MSBUILDDISABLENODEREUSE=1",
+            "--entrypoint=timeout", image, "-s", "KILL", str(_TIMEOUT),
+            "bash", "-c", f"exec 2>&1\ntar -x --no-same-owner || exit 1\n{script}",
+            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+        )  # fmt: skip
+    except FileNotFoundError as error:
+        raise RuntimeError("Docker is not installed. The sandbox needs it to run generated code.") from error
+
+    output = bytearray()
+    try:
+        async with asyncio.timeout(_TIMEOUT + 30):
+            with contextlib.suppress(BrokenPipeError, ConnectionResetError):  # docker failed before reading
+                process.stdin.write(archive)
+                await process.stdin.drain()
+            process.stdin.close()
+            while chunk := await process.stdout.read(65536):
+                output += chunk
+                if len(output) > _OUTPUT_LIMIT:
+                    return _KILLED, f"Stopped: printed more than {_OUTPUT_LIMIT} bytes."
+            docker_error = (await process.stderr.read()).decode(errors="replace").strip()
+            code = await process.wait()
     except TimeoutError:
-        os.killpg(process.pid, signal.SIGKILL)
-        await process.wait()
-        return -1, f"Timed out after {timeout} seconds."
-    return process.returncode or 0, output.decode(errors="replace")
+        return _KILLED, f"Stopped after {_TIMEOUT} seconds."
+    finally:
+        if process.returncode is None:
+            # Kill the client first: removing the container blocks while the client has unread output.
+            with contextlib.suppress(ProcessLookupError):
+                process.kill()
+            remove = await asyncio.create_subprocess_exec(
+                "docker", "rm", "-f", name, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL
+            )
+            await remove.wait()
+
+    text = output.decode(errors="replace")
+    if code not in (0, _BUILD_FAILED, _RUN_FAILED, _KILLED):
+        hint = f" Run: docker pull {image}" if "No such image" in docker_error else ""
+        raise RuntimeError(f"The sandbox container failed ({code}): {docker_error or text.strip()[-2000:]}{hint}")
+    if code == _KILLED:
+        text += "\nThe container was killed. It probably reached its memory or time limit."
+    return code, text
 
 
-def _dotnet_env() -> dict:
-    env = {key: value for key, value in os.environ.items() if key != "SANDBOX_DATABASE_URL"}
-    return env | {
-        "DOTNET_CLI_TELEMETRY_OPTOUT": "1",
-        "DOTNET_NOLOGO": "1",
-        "DOTNET_CLI_UI_LANGUAGE": "en",
-        "MSBUILDDISABLENODEREUSE": "1",
-    }
-
-
-def _write(directory: str, files: dict[str, str]) -> None:
-    for name, content in files.items():
-        if Path(name).name != name:
-            raise ValueError(f"File names must not contain a path: {name}")
-        Path(directory, name).write_text(content, encoding="utf-8")
-
-
-async def _build(directory: str, files: dict[str, str], *, executable: bool, legacy: bool) -> list[str]:
-    """Build in `directory` and return the compiler errors."""
-    _write(directory, files)
+async def _dotnet(files: dict[str, str], *, run: bool, legacy: bool) -> tuple[int, str]:
     project = _PROJECT.format(
-        output="Exe" if executable else "Library",
+        output="Exe" if run else "Library",
         nullable="disable" if legacy else "enable",
         implicit="disable" if legacy else "enable",
         define="LEGACY" if legacy else "MIGRATED",
     )
-    Path(directory, "Candidate.csproj").write_text(project)
-    code, output = await _run(
-        "dotnet", "build", "-nologo", "-v", "q", "-o", "artifacts",
-        cwd=directory, timeout=_BUILD_TIMEOUT, env=_dotnet_env(),
-    )  # fmt: skip
-    if code == 0:
-        return []
+    script = _BUILD + _RUN if run else _BUILD
+    return await _container(DOTNET_IMAGE, _DOTNET_USER, script, files | {"Candidate.csproj": project})
+
+
+def _compiler_errors(output: str) -> list[str]:
     errors = re.findall(r"([\w.-]+\(\d+,\d+\): error \w+: .*?)(?: \[|$)", output, re.MULTILINE)
-    return sorted(set(errors)) or [output.strip()[-2000:] or f"dotnet build exited with code {code}"]
+    return sorted(set(errors)) or [output.strip()[-2000:]]
 
 
 def _result(ok: bool, *details: str) -> dict:
@@ -96,9 +163,8 @@ def _result(ok: bool, *details: str) -> dict:
 @server.tool()
 async def build_csharp(files: dict[str, str]) -> dict[str, Any]:
     """Compile migrated C# files together as a .NET 10 library."""
-    with tempfile.TemporaryDirectory() as directory:
-        errors = await _build(directory, files, executable=False, legacy=False)
-    return _result(not errors, *errors)
+    code, output = await _dotnet(files, run=False, legacy=False)
+    return _result(True) if code == 0 else _result(False, *_compiler_errors(output))
 
 
 @server.tool()
@@ -108,17 +174,14 @@ async def compare_behavior(
     """Run one harness against legacy and migrated code and compare every output line."""
     outputs = []
     for files, legacy in ((legacy_files, True), (migrated_files, False)):
-        with tempfile.TemporaryDirectory() as directory:
-            sources = files | {"Harness.cs": harness, "cases.json": cases}
-            if errors := await _build(directory, sources, executable=True, legacy=legacy):
-                return _result(False, f"{'Legacy' if legacy else 'Migrated'} harness does not compile:", *errors)
-            code, output = await _run(
-                "dotnet", "artifacts/Candidate.dll", "cases.json",
-                cwd=directory, timeout=_RUN_TIMEOUT, env=_dotnet_env(),
-            )  # fmt: skip
-            if code != 0:
-                return _result(False, f"Harness exited with code {code}: {output[-2000:]}")
-            outputs.append(output.splitlines())
+        sources = files | {"Harness.cs": harness, "cases.json": cases}
+        code, output = await _dotnet(sources, run=True, legacy=legacy)
+        if code == _BUILD_FAILED:
+            title = f"{'Legacy' if legacy else 'Migrated'} harness does not compile:"
+            return _result(False, title, *_compiler_errors(output))
+        if code != 0:
+            return _result(False, output.strip()[-2000:])
+        outputs.append(output.splitlines())
     legacy_lines, migrated_lines = outputs
     if not legacy_lines:
         return _result(False, "The harness printed nothing, so there is nothing to compare.")
@@ -133,30 +196,11 @@ async def compare_behavior(
 @server.tool()
 async def validate_sql(setup: list[str], candidate: str, checks: str) -> dict[str, Any]:
     """Apply SQL to a throwaway PostgreSQL database, then run assertions on it."""
-    url = os.environ.get("SANDBOX_DATABASE_URL")
-    if not url:
-        return {"ok": None, "details": ["SANDBOX_DATABASE_URL is not set, so the SQL was not executed."]}
-    if not shutil.which("psql"):
-        return {"ok": None, "details": ["psql is not installed, so the SQL was not executed."]}
-
-    name = f"modernizer_{uuid.uuid4().hex[:12]}"
-    psql = ("psql", "-X", "-q", "-v", "ON_ERROR_STOP=1")
-    code, output = await _run(*psql, "-d", url, "-c", f"CREATE DATABASE {name}", timeout=_RUN_TIMEOUT)
+    steps = [("setup", sql) for sql in setup] + [("candidate", candidate), ("check", checks)]
+    files = {f"{index:03}_{stage}.sql": sql for index, (stage, sql) in enumerate(steps)}
+    code, output = await _container(POSTGRES_IMAGE, _POSTGRES_USER, _SQL, files)
     if code != 0:
-        return {"ok": None, "details": [f"The sandbox database is not usable: {output.strip()}"]}
-    base, _, query = url.partition("?")
-    target = base.rsplit("/", 1)[0] + f"/{name}" + (f"?{query}" if query else "")
-    try:
-        with tempfile.TemporaryDirectory() as directory:
-            steps = [("setup", sql) for sql in setup] + [("candidate", candidate), ("check", checks)]
-            for index, (stage, sql) in enumerate(steps):
-                path = Path(directory, f"{index}_{stage}.sql")
-                path.write_text(sql, encoding="utf-8")
-                code, output = await _run(*psql, "-1", "-d", target, "-f", str(path), timeout=_RUN_TIMEOUT)
-                if code != 0:
-                    return _result(False, f"{stage} failed: {output.replace(str(path), stage).strip()[-2000:]}")
-    finally:
-        await _run(*psql, "-d", url, "-c", f"DROP DATABASE IF EXISTS {name} WITH (FORCE)", timeout=_RUN_TIMEOUT)
+        return _result(False, re.sub(r"\b\d{3}_(setup|candidate|check)\.sql", r"\1", output).strip()[-2000:])
     return _result(True, "Applied to PostgreSQL and all assertions passed")
 
 

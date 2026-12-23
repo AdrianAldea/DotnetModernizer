@@ -1,7 +1,5 @@
-"""End-to-end tests with real MCP servers, a real compiler and, when configured, real PostgreSQL."""
+"""End-to-end tests with real MCP servers and the real sandbox containers."""
 
-import os
-import shutil
 from pathlib import Path
 
 import pytest
@@ -16,12 +14,11 @@ from modernizer.report import metrics
 from modernizer.tools import Toolbox, ToolError
 
 ROOT = Path(__file__).parents[1]
-pytestmark = pytest.mark.skipif(not shutil.which("dotnet"), reason="needs the .NET 10 SDK")
-needs_database = pytest.mark.skipif(not os.environ.get("SANDBOX_DATABASE_URL"), reason="needs SANDBOX_DATABASE_URL")
+pytestmark = pytest.mark.usefixtures("sandbox_images")
 
 
-async def run(tmp_path, *, approve=True, max_attempts=3):
-    project = Project.load(ROOT / "samples/legacy-orders")
+async def run(tmp_path, *, approve=True, max_attempts=3, **changes):
+    project = Project.load(ROOT / "samples/legacy-orders").model_copy(update=changes)
     knowledge = KnowledgeBase(ROOT / "knowledge", tmp_path / "lessons.jsonl")
     config = {"configurable": {"thread_id": "test"}, "recursion_limit": 200}
     async with Toolbox() as tools:
@@ -44,7 +41,6 @@ async def test_rejected_plan_migrates_nothing(tmp_path):
     assert not state.get("results")
 
 
-@needs_database
 async def test_reflection_repairs_the_failing_units(tmp_path):
     state = await run(tmp_path)
     assert metrics(state["results"]) == {
@@ -60,7 +56,6 @@ async def test_reflection_repairs_the_failing_units(tmp_path):
     assert len((tmp_path / "lessons.jsonl").read_text().splitlines()) == 3
 
 
-@needs_database
 async def test_without_retries_failures_escalate_and_block_dependents(tmp_path):
     results = (await run(tmp_path, max_attempts=1))["results"]
     assert results["PricingCalculator.cs"]["status"] == "escalated"
@@ -69,23 +64,20 @@ async def test_without_retries_failures_escalate_and_block_dependents(tmp_path):
     assert not (tmp_path / "lessons.jsonl").exists(), "unproven lessons must not be stored"
 
 
-async def test_unexecuted_sql_is_never_reported_as_passed(tmp_path, monkeypatch):
-    monkeypatch.delenv("SANDBOX_DATABASE_URL", raising=False)
-    results = (await run(tmp_path))["results"]
+async def test_unexecuted_sql_is_never_reported_as_passed(tmp_path):
+    results = (await run(tmp_path, sql_checks={}))["results"]
     assert results["schema.sql"]["status"] == "needs_review"
     assert results["PricingCalculator.cs"]["status"] == "passed"
 
 
 async def test_sandbox_does_not_receive_secrets(monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "secret")
-    monkeypatch.setenv("SANDBOX_DATABASE_URL", "postgresql://secret")
     harness = """
     using System;
     public static class Harness
     {
         public static void Main() => Console.WriteLine(
-            (Environment.GetEnvironmentVariable("ANTHROPIC_API_KEY") ?? "none") + " "
-            + (Environment.GetEnvironmentVariable("SANDBOX_DATABASE_URL") ?? "none")
+            (Environment.GetEnvironmentVariable("ANTHROPIC_API_KEY") ?? "none")
     #if LEGACY
             + " legacy"
     #endif
@@ -96,7 +88,7 @@ async def test_sandbox_does_not_receive_secrets(monkeypatch):
         result = await tools.call(
             "sandbox", "compare_behavior", legacy_files={}, migrated_files={}, harness=harness, cases="[]"
         )
-    assert result["details"] == ["legacy: none none legacy | migrated: none none"]
+    assert result["details"] == ["legacy: none legacy | migrated: none"]
 
 
 async def test_sandbox_rejects_paths_in_file_names():

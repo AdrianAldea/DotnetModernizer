@@ -6,8 +6,11 @@ from contextlib import AsyncExitStack
 
 from mcp import Client, StdioServerParameters
 
-# The sandbox runs generated code, so it gets an allowlist and never sees model API keys.
-_SANDBOX_ENV = ("PATH", "HOME", "LANG", "TMPDIR", "DOTNET_ROOT", "NUGET_PACKAGES", "SANDBOX_DATABASE_URL")
+# Servers get an allowlist and never see model API keys. The sandbox also needs to find Docker.
+_ENV = {
+    "analysis": ("PATH", "HOME"),
+    "sandbox": ("PATH", "HOME", "DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG", "XDG_RUNTIME_DIR"),
+}
 
 
 class ToolError(RuntimeError):
@@ -22,8 +25,7 @@ class Toolbox:
     async def __aenter__(self) -> "Toolbox":
         await self._stack.__aenter__()
         try:
-            for name in ("analysis", "sandbox"):
-                keys = _SANDBOX_ENV if name == "sandbox" else ("PATH", "HOME")
+            for name, keys in _ENV.items():
                 parameters = StdioServerParameters(
                     command=sys.executable,
                     args=["-m", f"modernizer.servers.{name}"],

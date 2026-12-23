@@ -85,7 +85,7 @@ def build_unit_graph(
                 candidate=code,
                 checks=project.read(project.sql_checks[unit["id"]]),
             )
-            return result["ok"], "executed" if result["ok"] is not None else "not executed", result["details"]
+            return result["ok"], "executed", result["details"]
 
         files = {item["target"]: item["code"] for item in dependencies} | {unit["target"]: code}
         result = await tools.call("sandbox", "build_csharp", files=files)
