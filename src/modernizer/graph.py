@@ -118,8 +118,8 @@ def build_unit_graph(
             setup += [project.read(project.sql_setup[name]) for name in sources if name in project.sql_setup]
             checks = [project.read(project.sql_checks[name]) for name in sources if name in project.sql_checks]
             result = await tools.call("sandbox", "validate_sql", setup=setup, candidate=code, checks="\n".join(checks))
-            if result["ok"] is None:
-                return result, "not executed"
+            if result["ok"] is None or result.get("stage") == "setup":  # broken setup is not the candidate's fault
+                return result | {"ok": None}, "not executed"
             return result, "executed" if checks else "applied"
 
         files = {item["target"]: item["code"] for item in dependencies} | {unit["target"]: code}

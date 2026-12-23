@@ -293,6 +293,9 @@ def _finish(work, advice: str) -> None:
             error = error.exceptions[0]
         print(f"Stopped: {error}{advice}", file=sys.stderr)
         code = 2
+    except* (KeyboardInterrupt, EOFError):  # Ctrl+C or Ctrl+D
+        print(f"\nInterrupted.{advice}", file=sys.stderr)
+        code = 130
     sys.exit(code)
 
 

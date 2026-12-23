@@ -97,16 +97,20 @@ async def find_breaking_changes(
 @server.tool()
 def analyze_tsql(source: str) -> dict[str, Any]:
     """List the declared objects, referenced objects and migration risks of one T-SQL script."""
-    code = re.sub(r"--[^\n]*|/\*.*?\*/", " ", source, flags=re.DOTALL).replace("[", "").replace("]", "")
-    objects = r"\bCREATE\s+(?:OR\s+ALTER\s+)?(?:TABLE|VIEW|PROC(?:EDURE)?|FUNCTION)\s+([\w.]+)"
-    uses = r"\b(?:FROM|JOIN|INTO|UPDATE|REFERENCES|EXEC|APPLY)\s+([\w.]+)"
+    code = re.sub(r"--[^\n]*|/\*.*?\*/", " ", source, flags=re.DOTALL)
+    part = r"(?:\[[^\]]+\]|\w+)"  # Orders or [Order Details]
+    name = rf"({part}(?:\.{part})*)"
+    objects = rf"\bCREATE\s+(?:OR\s+ALTER\s+)?(?:TABLE|VIEW|PROC(?:EDURE)?|FUNCTION)\s+{name}"
+    uses = rf"\b(?:FROM|JOIN|INTO|UPDATE|REFERENCES|EXEC(?:UTE)?|APPLY)\s+{name}"
 
     def bare(names: list[str]) -> set[str]:
-        return {name.split(".")[-1] for name in names}
+        return {re.findall(part, name)[-1].strip("[]") for name in names}
 
     declares = bare(re.findall(objects, code, re.IGNORECASE))
     # Functions are called in expressions, so every schema-qualified name counts too.
-    references = bare(re.findall(uses, code, re.IGNORECASE) + re.findall(r"\bdbo\.\w+", code, re.IGNORECASE))
+    references = bare(
+        re.findall(uses, code, re.IGNORECASE) + re.findall(rf"(?<!\w)\[?dbo\]?\.{part}", code, re.IGNORECASE)
+    )
     risks = []
     for rule, (pattern, description) in SQL_RISKS.items():
         if match := re.search(pattern, source, re.IGNORECASE):

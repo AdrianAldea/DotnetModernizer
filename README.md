@@ -1,5 +1,7 @@
 # dotnet-modernizer
 
+[![CI](https://github.com/AdrianAldea/DotnetModernizer/actions/workflows/ci.yml/badge.svg)](https://github.com/AdrianAldea/DotnetModernizer/actions/workflows/ci.yml)
+
 Moves .NET code forward and **proves that it still behaves the same**. AI writes the changes. Compilers, tests and side-by-side runs of the old and new version decide what is accepted.
 
 | | Upgrade | Rewrite |
@@ -52,6 +54,8 @@ The tool goes to the target in one step. Notes and rules for all versions in bet
 You need [uv](https://docs.astral.sh/uv/), Docker, git and Node 22. The .NET SDKs run in containers.
 
 ```bash
+git clone https://github.com/AdrianAldea/DotnetModernizer.git
+cd DotnetModernizer
 docker pull mcr.microsoft.com/dotnet/sdk:6.0
 docker pull mcr.microsoft.com/dotnet/sdk:10.0
 uv sync --extra web

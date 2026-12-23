@@ -57,7 +57,7 @@ async def test_6_to_10_keeps_the_behavior(tmp_path, sdks):
     assert "before: Hash: tM8+QPuj" in second["problems"][0]["message"]
     assert "HashAlgorithmName.SHA1" in (out / "solution/src/Warehouse/PasswordHasher.cs").read_text()
     assert before == {path: path.read_bytes() for path in SAMPLE.rglob("*") if path.is_file()}, "the original changed"
-    assert "SHA1" in store.lessons("upgrade").read_text()
+    assert "SHA1" in store.lessons(store.load(store.list()[0])).read_text()
 
 
 async def test_6_to_8_and_then_8_to_10(tmp_path, sdks):

@@ -1,14 +1,18 @@
+import json
 from pathlib import Path
 
 import pytest
 
+from modernizer import cli
 from modernizer.evals import interval, load_cases
+from modernizer.graph import build_unit_graph
 from modernizer.knowledge import KnowledgeBase
-from modernizer.models import LiveGenerator
+from modernizer.models import Candidate, LiveGenerator, Usage
 from modernizer.planner import build_plan, ready_units, upstream
 from modernizer.policy import redact, violations
 from modernizer.project import Project, decode, initialize
 from modernizer.report import evidence
+from modernizer.runs import RunStore, Settings
 from modernizer.servers.analysis import analyze_tsql
 
 ROOT = Path(__file__).parents[1]
@@ -27,6 +31,12 @@ def test_tsql_analysis_ignores_comments_and_brackets():
     result = analyze_tsql("-- FROM Ghost\nCREATE PROCEDURE [dbo].[P] AS SELECT dbo.F(1) FROM [dbo].[Orders]")
     assert result["declares"] == ["P"]
     assert result["references"] == ["F", "Orders"]
+
+
+def test_tsql_analysis_reads_names_with_spaces():
+    result = analyze_tsql("CREATE OR ALTER PROC [dbo].[Get All] AS SELECT * FROM dbo.[Order Details]; EXECUTE Other")
+    assert result["declares"] == ["Get All"]
+    assert result["references"] == ["Order Details", "Other"]
 
 
 def test_plan_orders_dependencies_first():
@@ -93,6 +103,72 @@ def test_missing_configuration_explains_what_to_do(tmp_path):
         Project.load(tmp_path)
 
 
+def configure(root, text=None, **settings):
+    (root / "a.sql").write_text("SELECT 1")
+    (root / "b.sql").write_text("SELECT 2")
+    config = json.dumps({"name": "x", "root_namespace": "X"} | settings) if text is None else text
+    (root / "modernizer.json").write_text(config, "utf-8-sig")  # Windows editors may add a BOM
+    return Project.load(root)
+
+
+@pytest.mark.parametrize(
+    ("settings", "message"),
+    [
+        ({"sql_checks": {"typo.sql": "check.sql"}}, "typo.sql"),
+        ({"sql_targets": {"a.sql": "b.sql"}}, "same target"),
+        ({"sql_targets": {"a.sql": "B.SQL"}}, "same target"),  # one file on Windows
+        ({"sql_targets": {"a.sql": "../a.sql"}}, "below the output folder"),
+        ({"sql_targets": {"a.sql": "C:\\a.sql"}}, "below the output folder"),
+        ({"sql_targets": {"a.sql": ""}}, "below the output folder"),
+        ({"text": "{"}, "is not valid"),
+    ],
+)
+def test_configuration_mistakes_are_errors(tmp_path, settings, message):
+    with pytest.raises(ValueError, match=message):
+        configure(tmp_path, **settings)
+
+
+def test_valid_configuration_loads(tmp_path):
+    assert configure(tmp_path, sql_targets={"a.sql": "views/a.sql"}).target(["a.sql"]) == "views/a.sql"
+
+
+def test_lessons_from_recorded_answers_stay_away_from_live_models(tmp_path):
+    store = RunStore(tmp_path)
+    files = {
+        store.lessons(Settings(kind=kind, project=tmp_path, out=tmp_path, model=model))
+        for kind in ("migration", "upgrade")
+        for model in ("replay", "anthropic:x")
+    }
+    assert len(files) == 4
+
+
+@pytest.mark.parametrize("interruption", [KeyboardInterrupt, EOFError])
+def test_an_interrupted_run_says_how_to_continue(capsys, interruption):
+    async def interrupted():
+        raise interruption
+
+    with pytest.raises(SystemExit) as stopped:
+        cli._finish(interrupted(), "\nContinue with: modernizer resume abc")
+    assert stopped.value.code == 130
+    assert "modernizer resume abc" in capsys.readouterr().err
+
+
+async def test_broken_setup_is_not_blamed_on_the_candidate():
+    class Tools:
+        async def call(self, server, tool, **arguments):
+            return {"ok": False, "details": ["setup failed: x"], "stage": "setup"}
+
+    class Generator:
+        async def migrate(self, request):
+            return Candidate(code="SELECT 1;"), Usage()
+
+    unit = {"id": "schema.sql", "kind": "sql", "sources": ["schema.sql"], "paths": ["sql/schema.sql"]}
+    unit |= {"target": "schema.sql", "risks": []}
+    graph = build_unit_graph(Project.load(SAMPLE), Tools(), Generator(), KnowledgeBase(ROOT / "knowledge", None), 3)
+    state = await graph.ainvoke({"unit": unit, "dependencies": {}})
+    assert state["results"]["schema.sql"]["status"] == "needs_review"
+
+
 def test_project_cannot_read_outside_its_folder():
     with pytest.raises(ValueError, match="outside the project"):
         Project.load(SAMPLE).read("../../pyproject.toml")
@@ -129,6 +205,8 @@ def test_every_evaluation_case_is_complete():
     [
         ("csharp", 'var q = "SELECT * FROM t WHERE id = " + id;'),
         ("csharp", 'var q = $"SELECT * FROM t WHERE id = {id}";'),
+        ("csharp", 'var q = "select * from t where id = " + id;'),
+        ("csharp", 'var q = $@"SELECT * FROM t WHERE id = {id}";'),
         ("csharp", "using System.Data.SqlClient;"),
         ("csharp", 'Process.Start("sh");'),
         ("sql", "SELECT 1;\nGO\n"),
@@ -139,6 +217,10 @@ def test_every_evaluation_case_is_complete():
 )
 def test_policy_rejects(kind, code):
     assert violations(kind, code)
+
+
+def test_policy_allows_ordinary_messages():
+    assert violations("csharp", 'var m = "Delete " + name + $"Select {name}, then update " + "it";') == []
 
 
 def test_policy_accepts_final_recorded_answers():

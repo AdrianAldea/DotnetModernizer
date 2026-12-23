@@ -175,9 +175,9 @@ async def validate_sql(setup: list[str], candidate: str, checks: str = "") -> di
                         async with asyncio.timeout(RUN_SECONDS + 5):
                             await connection.execute(text)
                     except psycopg.Error as error:
-                        return _result(False, f"{stage} failed: {str(error).strip()[-2000:]}")
+                        return _result(False, f"{stage} failed: {str(error).strip()[-2000:]}", stage=stage)
                     except TimeoutError:
-                        return _result(False, f"{stage} timed out.")
+                        return _result(False, f"{stage} timed out.", stage=stage)
         finally:
             await admin.execute(sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(identifier))
             await admin.execute(sql.SQL("DROP ROLE IF EXISTS {}").format(identifier))

@@ -65,8 +65,11 @@ class RunStore:
         paths = sorted(self.home.glob("*.json"), key=lambda path: path.stat().st_mtime, reverse=True)
         return [path.stem for path in paths]
 
-    def lessons(self, kind: str) -> Path:
-        return self.home / ("lessons.jsonl" if kind == "migration" else "upgrade-lessons.jsonl")
+    def lessons(self, settings: Settings) -> Path:
+        """Recorded answers solve the samples, so their lessons would flatter a live model. They get their own file."""
+        prefix = "" if settings.kind == "migration" else "upgrade-"
+        suffix = "-replay" if settings.model == "replay" else ""
+        return self.home / f"{prefix}lessons{suffix}.jsonl"
 
     def workspace(self, run_id: str, settings: Settings) -> Workspace:
         """The run's private copy of the solution, taken once at the start."""
@@ -85,7 +88,7 @@ def _config(run_id: str) -> dict:
 def _migration_graph(settings: Settings, store: RunStore, tools, saver):
     project = Project.load(settings.project)
     generator = create_generator(settings.model, project.root, project.root_namespace) if tools else None
-    knowledge = KnowledgeBase(KNOWLEDGE, store.lessons("migration"))
+    knowledge = KnowledgeBase(KNOWLEDGE, store.lessons(settings))
     return migration.build_graph(
         project, tools, generator, knowledge, max_attempts=settings.max_attempts, checkpointer=saver
     )
@@ -95,7 +98,7 @@ def _upgrade_graph(settings: Settings, store: RunStore, run_id: str, tools, save
     def is_relevant(note: str) -> bool:
         return note.startswith("since: ") and float(note.split()[1]) <= settings.target
 
-    knowledge = KnowledgeBase(KNOWLEDGE / "upgrade", store.lessons("upgrade"), is_relevant)
+    knowledge = KnowledgeBase(KNOWLEDGE / "upgrade", store.lessons(settings), is_relevant)
     return upgrade.build_graph(
         lambda: store.workspace(run_id, settings),
         tools,

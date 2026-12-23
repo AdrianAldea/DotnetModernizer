@@ -38,7 +38,27 @@ class Project(BaseModel):
         root = root.resolve()
         if not (root / CONFIG).exists():
             raise FileNotFoundError(f"{root} has no {CONFIG}. Create one with: modernizer init {root}")
-        return cls(root=root, **json.loads((root / CONFIG).read_text("utf-8")))
+        try:
+            project = cls(root=root, **json.loads((root / CONFIG).read_text("utf-8-sig")))
+        except ValueError as error:  # invalid JSON or a missing field
+            raise ValueError(f"{root / CONFIG} is not valid: {error}") from error
+        project._check_names()
+        return project
+
+    def _check_names(self) -> None:
+        """A misspelled name would silently turn a check off, so it is an error. So is an unusable target."""
+        known = {source["id"]: source["kind"] for source in self.sources()}
+        named = {*self.sql_targets, *self.contracts, *self.sql_setup, *self.behavior_checks, *self.sql_checks}
+        if unknown := named - known.keys():
+            raise ValueError(f"{CONFIG} names files that do not exist: {', '.join(sorted(unknown))}")
+        owners: dict[str, str] = {}
+        for name in sorted(name for name, kind in known.items() if kind == "sql"):
+            target = self.target([name])
+            if not target or target.startswith("/") or ".." in target.split("/") or "\\" in target or ":" in target:
+                raise ValueError(f"The target of {name} must be a path below the output folder: {target!r}")
+            if other := owners.get(target.lower()):  # one would overwrite the other
+                raise ValueError(f"{other} and {name} have the same target: {target}")
+            owners[target.lower()] = name
 
     def read(self, relative: str) -> str:
         path = (self.root / relative).resolve()
