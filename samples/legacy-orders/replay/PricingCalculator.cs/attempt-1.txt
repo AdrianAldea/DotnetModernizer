@@ -1,0 +1,26 @@
+namespace Orders;
+
+public sealed class PricingCalculator
+{
+    private static readonly Dictionary<string, decimal> TierDiscounts = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["GOLD"] = 0.10m,
+        ["SILVER"] = 0.05m,
+    };
+
+    public decimal CalculateTotal(Order order, Customer customer)
+    {
+        var subtotal = order.Lines.Sum(LineTotal);
+        var discount = customer.Tier is not null ? TierDiscounts.GetValueOrDefault(customer.Tier) : 0m;
+        var total = subtotal - RoundMoney(subtotal * discount);
+        return total < 50m ? total + 7.50m : total;
+    }
+
+    private static decimal LineTotal(OrderLine line)
+    {
+        var total = line.Quantity * line.UnitPrice;
+        return RoundMoney(line.Quantity >= 100 ? total * 0.95m : total);
+    }
+
+    private static decimal RoundMoney(decimal value) => Math.Round(value, 2, MidpointRounding.AwayFromZero);
+}

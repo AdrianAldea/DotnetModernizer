@@ -424,3 +424,14 @@ FodyWeavers.xsd
 
 # Official VS Code C# Dev Kit Extension exclusion
 #*.lscache
+
+# dotnet-modernizer
+__pycache__/
+.venv/
+.modernizer/
+out/
+bin/
+obj/
+.env
+.pytest_cache/
+.ruff_cache/

@@ -1,0 +1,1 @@
+In PL/pgSQL, RETURNS TABLE columns are variables, so unqualified column names that match them are ambiguous. Qualify every column with a table alias.
