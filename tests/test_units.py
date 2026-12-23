@@ -2,14 +2,16 @@ import json
 from pathlib import Path
 
 import pytest
+from langchain_core.messages import AIMessage
 
 from modernizer.checks import check
+from modernizer.graph import build_unit_graph
 from modernizer.knowledge import KnowledgeBase
-from modernizer.models import Candidate, LiveGenerator, Reflection
+from modernizer.models import AnswerError, Candidate, LiveGenerator, ModelError, Reflection, create_generator
 from modernizer.planner import PlanError, build_plan, ready_units, upstream
 from modernizer.policy import violations
 from modernizer.project import Project, ProjectError
-from modernizer.report import write_report
+from modernizer.report import metrics, write_report
 from modernizer.servers.analysis import analyze_csharp, analyze_tsql
 
 ROOT = Path(__file__).parents[1]
@@ -103,22 +105,89 @@ def test_lessons_survive_a_restart_without_duplicates(tmp_path):
     assert KnowledgeBase(ROOT / "knowledge", file).search("frobnicate")[0].source == "lesson:A.cs"
 
 
-async def test_live_generator_sends_the_request_as_data():
-    class Model:
-        def __init__(self, schema=None):
-            self.schema = schema
+class FakeModel:
+    """Stands in for a LangChain chat model and gives the same reply to every call."""
 
-        def with_structured_output(self, schema, method):
-            return Model(schema)
+    def __init__(self, parsed, input_tokens=100, output_tokens=20, **metadata):
+        usage = {"input_tokens": input_tokens, "output_tokens": output_tokens, "total_tokens": 0}
+        raw = AIMessage(content="", usage_metadata=usage, response_metadata=metadata)
+        self.reply = {"raw": raw, "parsed": parsed, "parsing_error": None}
+        self.messages = []
 
-        async def ainvoke(self, messages):
-            assert json.loads(messages[1][1])["unit"]["kind"] == "sql"
-            return Candidate(code="SELECT 1;") if self.schema is Candidate else Reflection(lesson="Because")
+    def with_structured_output(self, schema, method, include_raw):
+        assert method == "json_schema" and include_raw
+        return self
 
-    generator = LiveGenerator(Model(), "Orders")
+    async def ainvoke(self, messages):
+        self.messages = messages
+        return self.reply
+
+
+async def test_live_generator_sends_the_request_as_data_and_reports_usage():
     request = {"unit": {"kind": "sql"}}
-    assert (await generator.migrate(request)).code == "SELECT 1;"
-    assert await generator.reflect(request) == "Because"
+    model = FakeModel(Candidate(code="SELECT 1;"))
+    candidate, usage = await LiveGenerator(model, "Orders").migrate(request)
+    assert candidate.code == "SELECT 1;"
+    assert (usage["input_tokens"], usage["output_tokens"]) == (100, 20)
+    assert json.loads(model.messages[1][1]) == request
+
+    lesson, _ = await LiveGenerator(FakeModel(Reflection(lesson="Because")), "Orders").reflect(request)
+    assert lesson == "Because"
+
+
+@pytest.mark.parametrize(
+    ("model", "message"),
+    [
+        (FakeModel(None), "not the requested JSON"),
+        (FakeModel(None, done_reason="length"), "cut off"),
+        (FakeModel(None, stop_reason="max_tokens"), "cut off"),
+        (FakeModel(Candidate(code="SELECT 1;"), input_tokens=990), "did not fit in the context of 1000 tokens"),
+    ],
+)
+async def test_an_unusable_answer_is_an_error_that_keeps_its_usage(model, message):
+    with pytest.raises(AnswerError, match=message) as raised:
+        await LiveGenerator(model, "Orders", context=1000).migrate({"unit": {"kind": "sql"}})
+    assert raised.value.usage["output_tokens"] == 20
+
+
+async def test_a_prompt_that_ollama_refuses_as_too_long_is_an_unusable_answer():
+    class Refusing(FakeModel):
+        async def ainvoke(self, messages):
+            raise RuntimeError("request (3016 tokens) exceeds the available context size (1024 tokens)")
+
+    with pytest.raises(AnswerError, match="OLLAMA_CONTEXT_LENGTH"):
+        await LiveGenerator(Refusing(None), "Orders", context=1024).migrate({"unit": {"kind": "sql"}})
+
+
+async def test_an_unusable_answer_is_a_failed_attempt_and_not_a_crash(tmp_path):
+    class Generator:
+        async def migrate(self, request):
+            raise AnswerError("not the requested JSON", {"seconds": 2.0, "input_tokens": 10, "output_tokens": 5})
+
+    project = make_project(tmp_path)
+    graph = build_unit_graph(project, None, Generator(), KnowledgeBase(tmp_path, tmp_path / "lessons"), 2)
+    unit = {"id": "a.sql", "kind": "sql", "path": "sql/a.sql", "target": "a.sql", "risks": [], "depends_on": []}
+    results = (await graph.ainvoke({"unit": unit, "dependencies": {}}))["results"]
+    result = results["a.sql"]
+    assert (result["status"], result["level"], result["attempts"]) == ("escalated", "answer", 2)
+    assert len(result["history"]) == 2
+    summary = metrics(results)
+    assert (summary["model_calls"], summary["input_tokens"], summary["model_seconds"]) == (2, 20, 4.0)
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "lots"])
+def test_a_wrong_ollama_context_is_explained(tmp_path, monkeypatch, value):
+    pytest.importorskip("langchain_ollama")
+    monkeypatch.setenv("OLLAMA_CONTEXT_LENGTH", value)
+    with pytest.raises(ModelError, match="must be a positive number"):
+        create_generator("ollama:any", tmp_path, "Orders")
+
+
+def test_an_unreachable_ollama_is_explained(tmp_path, monkeypatch):
+    pytest.importorskip("langchain_ollama")
+    monkeypatch.setenv("OLLAMA_HOST", "http://127.0.0.1:9")
+    with pytest.raises(ModelError, match="Ollama cannot use 'any'"):
+        create_generator("ollama:any", tmp_path, "Orders")
 
 
 def test_policy_allows_ordinary_messages():

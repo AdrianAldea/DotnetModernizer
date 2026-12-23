@@ -15,12 +15,14 @@ FAILURES = {
     "executed": "Failed on PostgreSQL",
     "compiled": "Does not compile",
     "policy": "Rejected by policy rules",
+    "answer": "The model gave no usable answer",
 }
 
 
 def metrics(results: dict[str, dict]) -> dict:
     passed = [result for result in results.values() if result["status"] == "passed"]
-    return {
+    calls = [call for result in results.values() for call in result.get("usage", [])]
+    summary = {
         "units": len(results),
         "passed": len(passed),
         "passed_first_attempt": sum(result["attempts"] == 1 for result in passed),
@@ -29,6 +31,13 @@ def metrics(results: dict[str, dict]) -> dict:
         "escalated": sum(result["status"] == "escalated" for result in results.values()),
         "blocked": sum(result["status"] == "blocked" for result in results.values()),
     }
+    if calls:  # recorded answers have no usage
+        summary["model_calls"] = len(calls)
+        summary["input_tokens"] = sum(call["input_tokens"] for call in calls)
+        summary["output_tokens"] = sum(call["output_tokens"] for call in calls)
+        # Calls can overlap, so this can be more than the duration of the run.
+        summary["model_seconds"] = round(sum(call["seconds"] for call in calls), 1)
+    return summary
 
 
 def write_report(name: str, model: str, plan: list[dict], results: dict[str, dict], out: Path) -> dict:

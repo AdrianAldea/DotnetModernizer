@@ -33,6 +33,7 @@ The report never says just "passed". It states the evidence.
 | `behavior` | Legacy and migrated code gave identical output on the recorded cases |
 | `executed` | The SQL ran on PostgreSQL and passed its assertions |
 | `compiled` | It compiles. Behavior was not tested |
+| `answer` (failures only) | The model gave no usable answer: not the requested JSON, or cut off. This is a failed attempt |
 | `not executed` | No check could run, so the unit is marked `needs_review`. This includes SQL whose dependency failed to run |
 
 ## Pattern map

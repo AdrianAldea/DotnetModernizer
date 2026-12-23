@@ -11,9 +11,9 @@ from typing import Annotated, Literal, TypedDict
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, Send, interrupt
 
-from .checks import check
+from .checks import Verdict, check
 from .knowledge import KnowledgeBase
-from .models import Generator
+from .models import AnswerError, Generator
 from .planner import build_plan, ready_units, upstream
 from .project import Project
 from .tools import Toolbox
@@ -37,7 +37,9 @@ class UnitState(TypedDict, total=False):
     notes: list[dict]
     code: str
     notes_for_review: str
+    unusable: str  # why the model's last answer could not be used, or empty
     failure: str
+    usage: Annotated[list[dict], operator.add]  # one entry per model call
     history: Annotated[list[dict], operator.add]
     results: Annotated[dict[str, dict], _merge]
 
@@ -56,22 +58,28 @@ def build_unit_graph(
         return {"notes": notes, "attempt": state.get("attempt", 0) + 1}
 
     async def generate(state: UnitState) -> dict:
-        candidate = await generator.migrate(
-            {
-                "unit": state["unit"],
-                "attempt": state["attempt"],
-                "legacy_source": project.read(state["unit"]["path"]),
-                "migrated_dependencies": state["dependencies"],
-                "knowledge": state["notes"],
-                "previous_code": state.get("code"),
-                "history": state.get("history", []),
-            }
-        )
-        return {"code": candidate.code, "notes_for_review": candidate.notes}
+        request = {
+            "unit": state["unit"],
+            "attempt": state["attempt"],
+            "legacy_source": project.read(state["unit"]["path"]),
+            "migrated_dependencies": state["dependencies"],
+            "knowledge": state["notes"],
+            "previous_code": state.get("code"),
+            "history": state.get("history", []),
+        }
+        try:
+            candidate, usage = await generator.migrate(request)
+        except AnswerError as error:
+            return {"code": "", "notes_for_review": "", "unusable": str(error), "usage": [error.usage]}
+        return {"code": candidate.code, "notes_for_review": candidate.notes, "unusable": "", "usage": [usage]}
 
     async def verify(state: UnitState) -> Command[Literal["reflect", "__end__"]]:
         unit, attempt, history = state["unit"], state["attempt"], state.get("history", [])
-        ok, level, details = await check(project, tools, unit, state["code"], list(state["dependencies"].values()))
+        if state["unusable"]:
+            verdict = Verdict(False, "answer", [state["unusable"]])
+        else:
+            verdict = await check(project, tools, unit, state["code"], list(state["dependencies"].values()))
+        ok, level, details = verdict
         failure = "\n".join(details)
         if ok is False and attempt < max_attempts:
             return Command(update={"failure": failure}, goto="reflect")
@@ -79,7 +87,8 @@ def build_unit_graph(
             history = [*history, {"attempt": attempt, "failure": failure, "lesson": ""}]
         elif ok:
             for entry in history:  # the fix is proven now, so later units may reuse the lesson
-                knowledge.remember(unit["id"], entry["lesson"])
+                if entry["lesson"]:
+                    knowledge.remember(unit["id"], entry["lesson"])
         result = {
             "status": {True: "passed", None: "needs_review", False: "escalated"}[ok],
             "level": level,
@@ -89,20 +98,26 @@ def build_unit_graph(
             "target": unit["target"],
             "code": state["code"],
             "notes": state.get("notes_for_review", ""),
+            "usage": [entry for entry in state["usage"] if entry],
         }
         return Command(update={"results": {unit["id"]: result}}, goto=END)
 
     async def reflect(state: UnitState) -> dict:
-        lesson = await generator.reflect(
-            {
-                "unit": state["unit"],
-                "attempt": state["attempt"],
-                "legacy_source": project.read(state["unit"]["path"]),
-                "code": state["code"],
-                "failure": state["failure"],
-            }
-        )
-        return {"history": [{"attempt": state["attempt"], "failure": state["failure"], "lesson": lesson}]}
+        entry = {"attempt": state["attempt"], "failure": state["failure"], "lesson": ""}
+        if state["unusable"]:  # there is no code to explain
+            return {"history": [entry]}
+        request = {
+            "unit": state["unit"],
+            "attempt": state["attempt"],
+            "legacy_source": project.read(state["unit"]["path"]),
+            "code": state["code"],
+            "failure": state["failure"],
+        }
+        try:
+            entry["lesson"], usage = await generator.reflect(request)
+        except AnswerError as error:  # the next attempt still sees the failure itself
+            usage = error.usage
+        return {"history": [entry], "usage": [usage]}
 
     graph = StateGraph(UnitState, output_schema=UnitOutput)
     graph.add_node("retrieve", retrieve)
@@ -147,7 +162,7 @@ def build_graph(
         if blocked:
             update = {
                 unit["id"]: {
-                    "status": "blocked", "level": "none", "attempts": 0, "history": [], "code": "",
+                    "status": "blocked", "level": "none", "attempts": 0, "history": [], "usage": [], "code": "",
                     "target": unit["target"], "details": ["A dependency was not migrated"],
                 }
                 for unit in blocked

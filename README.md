@@ -74,6 +74,20 @@ export ANTHROPIC_API_KEY=...
 uv run modernizer run samples/legacy-orders --model anthropic:claude-sonnet-5-6
 ```
 
+### Ollama: a local model, no key and no cost per call
+
+```bash
+uv sync --extra ollama
+ollama pull qwen2.5-coder:7b
+uv run modernizer run samples/legacy-orders --model ollama:qwen2.5-coder:7b
+```
+
+- The name after `ollama:` is any model that `ollama list` shows. Pick the largest one that fits in your GPU memory.
+- The tool asks for a context of 16,384 tokens, because Ollama's default is often 4,096 and too small for these prompts. Set `OLLAMA_CONTEXT_LENGTH` to change it. A larger context needs more memory.
+- **Ollama on Windows, this tool in WSL:** if `curl http://localhost:11434/api/version` fails in WSL, put `networkingMode=mirrored` under `[wsl2]` in `%USERPROFILE%\.wslconfig` and run `wsl --shutdown`, or install Ollama inside WSL. For an Ollama on another address, set `OLLAMA_HOST`.
+
+The report of a live run also lists the model calls, tokens and model seconds.
+
 ## Commands
 
 | Command | Purpose |
