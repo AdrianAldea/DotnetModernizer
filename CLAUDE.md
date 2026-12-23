@@ -1,6 +1,6 @@
 # dotnet-modernizer
 
-Migrates legacy .NET Framework and SQL Server code to .NET 10 and PostgreSQL with a LangGraph workflow. A portfolio project: clear code and honest measurements matter more than feature count.
+Migrates legacy .NET Framework and SQL Server code to .NET 10 and PostgreSQL with a LangGraph workflow. Clear code and honest measurements matter more than feature count.
 
 The owner is a senior .NET developer who is new to Python. Explain Python idioms briefly when they differ from C#.
 
