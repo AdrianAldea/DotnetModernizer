@@ -5,52 +5,51 @@ import asyncio
 import pytest
 from mcp.server.mcpserver.exceptions import ToolError
 
+from modernizer.characterization import Cases, recorder
 from modernizer.servers import sandbox
-from modernizer.servers.sandbox import compare_behavior, validate_sql
+from modernizer.servers.sandbox import record_behavior, run_tests, validate_sql
 
 pytestmark = pytest.mark.usefixtures("sandbox_images")
 
 
+TEST = """
+using Xunit;
+public class Tests { [Fact(DisplayName = "case")] public void Case() => Assert.Equal("legacy", Code.Act()); }
+"""
+
+
+async def run_code(body: str, usings: str = "") -> dict:
+    """Test migrated code with this method body. The test passes only if it returns "legacy"."""
+    code = f"{usings} public static class Code {{ public static string Act() {{ {body} }} }}"
+    return await run_tests({"Code.cs": code}, TEST, ["case"], legacy=False)
+
+
 async def run_csharp(body: str) -> str:
-    """Run C# statements as the migrated program and return what the sandbox reported."""
-    harness = f"""
-    using System; using System.IO; using System.Linq; using System.Net.Sockets; using System.Collections.Generic;
-    public static class Harness
-    {{
-        public static void Main()
-        {{
-    #if LEGACY
-            Console.WriteLine("legacy");
-    #else
-            {body}
-    #endif
-        }}
-    }}
-    """
-    result = await compare_behavior({}, {}, harness, "[]")
+    """Run hostile C# as the migrated code and return what the sandbox reported."""
+    result = await run_code(body, "using System.Net.Sockets;")
     assert result["ok"] is False
     return "\n".join(result["details"])
 
 
 def attempt(action: str) -> str:
-    return f"""try {{ {action}; Console.WriteLine("allowed"); }}
-               catch (Exception error) {{ Console.WriteLine("blocked " + error.GetType().Name); }}"""
+    return f"""try {{ {action}; return "allowed"; }}
+               catch (Exception error) {{ return "blocked " + error.GetType().Name; }}"""
 
 
 async def test_generated_code_has_no_network():
     details = await run_csharp(attempt('new TcpClient().Connect("1.1.1.1", 443)'))
-    assert "migrated: blocked SocketException" in details
+    assert 'migrated: "blocked SocketException"' in details
 
 
 async def test_generated_code_cannot_write_outside_its_scratch_folders():
-    assert "migrated: blocked" in await run_csharp(attempt('File.WriteAllText("/usr/share/dotnet/x", "")'))
+    assert 'migrated: "blocked' in await run_csharp(attempt('File.WriteAllText("/usr/share/dotnet/x", "")'))
 
 
 async def test_generated_code_is_not_root_and_has_no_capabilities():
     show = 'File.ReadLines("/proc/self/status").Where(line => line.StartsWith("Uid") || line.StartsWith("CapEff"))'
-    details = await run_csharp(f'Console.WriteLine(string.Join(" ", {show}));')
-    assert "Uid:\t1654\t1654" in details
-    assert "CapEff:\t0000000000000000" in details
+    details = await run_csharp(f'return string.Join(" ", {show});')
+    assert r"Uid:\t1654\t1654" in details
+    assert r"CapEff:\t0000000000000000" in details
 
 
 async def test_memory_is_limited():
@@ -67,8 +66,8 @@ async def test_endless_output_is_cut_off_and_the_container_is_removed():
 
 
 async def test_a_program_that_never_ends_is_killed(monkeypatch):
-    monkeypatch.setattr(sandbox, "_RUN", sandbox._RUN.replace("KILL 30", "KILL 3"))
-    assert "exited with code 137" in await run_csharp("while (true) { }")
+    monkeypatch.setattr(sandbox, "_TEST", sandbox._TEST.replace("KILL 30", "KILL 3"))
+    assert "ended early with code 137" in await run_csharp("while (true) { }")
 
 
 @pytest.mark.parametrize(
@@ -95,20 +94,62 @@ async def test_failing_assertion_fails_the_unit():
     assert "psql:check:1: ERROR:  assertion failed" in result["details"][0]
 
 
-@pytest.mark.parametrize("name", ["DOTNET_IMAGE", "POSTGRES_IMAGE"])
-async def test_a_broken_sandbox_is_not_blamed_on_the_candidate(monkeypatch, name):
-    monkeypatch.setattr(sandbox, name, "modernizer/missing:0")
-    with pytest.raises(ToolError, match="docker pull modernizer/missing:0"):
-        if name == "DOTNET_IMAGE":
-            await sandbox.build_csharp({})
-        else:
-            await validate_sql([], "SELECT 1;", "SELECT 1;")
+async def test_a_broken_sandbox_is_not_blamed_on_the_candidate(monkeypatch):
+    monkeypatch.setattr(sandbox, "DOTNET_IMAGE", "modernizer/missing:0")
+    with pytest.raises(ToolError, match="docker build -t modernizer-dotnet sandbox"):
+        await sandbox.build_csharp({})
+    monkeypatch.setattr(sandbox, "POSTGRES_IMAGE", "modernizer/missing:1")
+    with pytest.raises(ToolError, match="docker pull modernizer/missing:1"):
+        await validate_sql([], "SELECT 1;", "SELECT 1;")
 
 
-async def test_a_harness_that_fails_on_legacy_code_is_not_blamed_on_the_candidate():
-    result = await compare_behavior({}, {}, "#if LEGACY\n#error broken\n#endif", "[]")
+async def test_matching_code_passes():
+    assert await run_code('return "legacy";') == {"ok": True, "details": ["1 tests pass"]}
+
+
+@pytest.mark.parametrize(
+    ("body", "error"),
+    [
+        ("Environment.Exit(0); return null;", "ended early with code 0"),  # must not look like success
+        ("Act(); return Act();", "ended early with code 134"),
+        ('throw new InvalidOperationException("no");', "InvalidOperationException : no"),
+        ("return 1;", "do not compile"),
+    ],
+)
+async def test_code_that_stops_the_tests_fails(body, error):
+    assert error in await run_csharp(body)
+
+
+async def test_a_test_that_did_not_run_is_not_a_pass():
+    code = {"Code.cs": 'public static class Code { public static string Act() => "legacy"; }'}
+    result = await run_tests(code, TEST, ["case", "ghost"], legacy=False)
+    assert result == {"ok": False, "details": ["ghost => the test did not run"]}
+
+
+async def test_migrated_code_cannot_replace_the_tests():
+    with pytest.raises(ToolError, match="reserved"):
+        await run_tests({"Tests.g.cs": ""}, TEST, ["case"], legacy=False)
+
+
+async def record(call: str) -> dict:
+    code = "public class Opaque { } public static class Code { public static void Nothing() { } }"
+    return await record_behavior({"Code.cs": code}, recorder(Cases(call=call, cases=[{"name": "case"}]), []))
+
+
+@pytest.mark.parametrize(
+    ("call", "error"),
+    [
+        ("Code.Missing()", "do not compile with the legacy code"),
+        ("Code.Nothing()", "do not compile with the legacy code"),  # returns no value
+        ("new Opaque()", "nothing to compare"),
+        ("new Opaque[] { new Opaque() }", "nothing to compare"),
+        ("new Func<int>(() => 1)", "cannot be recorded"),  # not data
+    ],
+)
+async def test_cases_that_cannot_be_recorded_are_not_blamed_on_the_candidate(call, error):
+    result = await record(call)
     assert result["ok"] is None
-    assert "does not compile with the legacy code" in result["details"][0]
+    assert error in result["details"][0]
 
 
 async def test_a_failing_dependency_is_not_blamed_on_the_candidate():
@@ -118,17 +159,14 @@ async def test_a_failing_dependency_is_not_blamed_on_the_candidate():
 
 
 async def test_retries_do_not_run_the_legacy_code_again(monkeypatch):
-    legacy_runs, dotnet = [], sandbox._dotnet
+    containers, run = [], sandbox._container
 
-    async def counted(files, *, run, legacy):
-        legacy_runs.append(legacy)
-        return await dotnet(files, run=run, legacy=legacy)
+    async def counted(*arguments):
+        containers.append(arguments)
+        return await run(*arguments)
 
-    monkeypatch.setattr(sandbox, "_dotnet", counted)
+    monkeypatch.setattr(sandbox, "_container", counted)
     monkeypatch.setattr(sandbox, "_legacy_outputs", {})
-    harness = "System.Console.WriteLine(Answer.Value);"
-    legacy = {"Answer.cs": "public static class Answer { public const int Value = 42; }"}
-    wrong = {"Answer.cs": legacy["Answer.cs"].replace("42", "41")}
-    assert (await compare_behavior(legacy, wrong, harness, "[]"))["details"] == ["legacy: 42 | migrated: 41"]
-    assert (await compare_behavior(legacy, legacy, harness, "[]"))["ok"] is True
-    assert sorted(legacy_runs) == [False, False, True]
+    assert (await record("40 + 2"))["observations"] == [["returned", "42"]]
+    assert (await record("40 + 2"))["observations"] == [["returned", "42"]]
+    assert len(containers) == 1

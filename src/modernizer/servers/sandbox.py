@@ -18,8 +18,9 @@ from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 server = MCPServer("modernizer-sandbox")
-DOTNET_IMAGE = "mcr.microsoft.com/dotnet/sdk:10.0"
+DOTNET_IMAGE = "modernizer-dotnet"  # built from sandbox/Dockerfile
 POSTGRES_IMAGE = "postgres:16"
+_XUNIT = "4.0.4"  # the image holds exactly this version, see sandbox/Packages.csproj
 _DOTNET_USER = 1654  # the "app" user of the .NET images
 _POSTGRES_USER = 999  # the "postgres" user of the PostgreSQL image
 _TIMEOUT = 300  # for a whole container; the scripts below set shorter limits per step
@@ -44,9 +45,17 @@ code=$?
 if [ $code -ne 0 ]; then cat /tmp/build.log; echo "dotnet build exited with code $code"; exit {_BUILD_FAILED}; fi
 """
 _RUN = f"""
-timeout -s KILL 30 dotnet artifacts/Candidate.dll cases.json
+timeout -s KILL 30 dotnet artifacts/Candidate.dll
 code=$?
-if [ $code -ne 0 ]; then echo "Harness exited with code $code (137 means killed by a limit)"; exit {_RUN_FAILED}; fi
+if [ $code -ne 0 ]; then echo "The program exited with code $code (137 means killed by a limit)"; exit {_RUN_FAILED}; fi
+"""
+# The last line of the output is xUnit's JSON report. Without a report, the code ended the process.
+_TEST = f"""
+timeout -s KILL 30 dotnet artifacts/Candidate.dll -noLogo -result-ctrf /tmp/results.json
+code=$?
+if [ -s /tmp/results.json ]; then echo; cat /tmp/results.json; echo
+else echo "The test run ended early with code $code (137 means killed by a limit)"; fi
+if [ $code -ne 0 ]; then exit {_RUN_FAILED}; fi
 """
 # Candidates run as a role that is not a superuser, so they cannot read files or start programs through
 # PostgreSQL. \restrict makes psql refuse its own commands, such as \! which starts a shell.
@@ -69,9 +78,9 @@ _PROJECT = """<Project Sdk="Microsoft.NET.Sdk">
     <AssemblyName>Candidate</AssemblyName>
     <Nullable>{nullable}</Nullable>
     <ImplicitUsings>{implicit}</ImplicitUsings>
-    <DefineConstants>$(DefineConstants);{define}</DefineConstants>
-    <UseAppHost>false</UseAppHost>
+    <NuGetAudit>false</NuGetAudit>
   </PropertyGroup>
+  <ItemGroup>{packages}</ItemGroup>
 </Project>
 """
 
@@ -109,6 +118,7 @@ async def _run_container(image: str, user: int, script: str, files: dict[str, st
             f"--user={user}:{user}", f"--tmpfs=/work:{tmpfs}", f"--tmpfs=/tmp:{tmpfs}", "--workdir=/work",
             "--env=HOME=/tmp", "--env=DOTNET_CLI_TELEMETRY_OPTOUT=1", "--env=DOTNET_NOLOGO=1",
             "--env=DOTNET_CLI_UI_LANGUAGE=en", "--env=MSBUILDDISABLENODEREUSE=1",
+            "--env=XUNIT_PRINT_MAX_STRING_LENGTH=1000",
             "--entrypoint=timeout", image, "-s", "KILL", str(_TIMEOUT),
             "bash", "-c", f"exec 2>&1\ntar -x --no-same-owner || exit 1\n{script}",
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
@@ -145,7 +155,8 @@ async def _run_container(image: str, user: int, script: str, files: dict[str, st
     if code not in (0, _BUILD_FAILED, _RUN_FAILED, _SETUP_FAILED, _KILLED):
         hint = ""
         if "No such image" in docker_error:
-            hint = f" Run: docker pull {image}"
+            get = "docker build -t modernizer-dotnet sandbox" if image == DOTNET_IMAGE else f"docker pull {image}"
+            hint = f" Run: {get}"
         elif "Docker daemon" in docker_error or "docker API" in docker_error:
             hint = " Start Docker and try again."
         raise ToolError(f"The sandbox container failed ({code}): {docker_error or text.strip()[-2000:]}.{hint}")
@@ -154,25 +165,27 @@ async def _run_container(image: str, user: int, script: str, files: dict[str, st
     return code, text
 
 
-async def _dotnet(files: dict[str, str], *, run: bool, legacy: bool) -> tuple[int, str]:
+async def _dotnet(files: dict[str, str], script: str = "", *, legacy: bool) -> tuple[int, str]:
+    """Build the files and run the script, _RUN or _TEST. Without a script they only have to compile."""
+    key = json.dumps([files, script], sort_keys=True)
+    if legacy and key in _legacy_outputs:
+        return 0, _legacy_outputs[key]
     project = _PROJECT.format(
-        output="Exe" if run else "Library",
+        output="Exe" if script else "Library",
         nullable="disable" if legacy else "enable",
         implicit="disable" if legacy else "enable",
-        define="LEGACY" if legacy else "MIGRATED",
+        packages=f'<PackageReference Include="xunit.v3.mtp-off" Version="[{_XUNIT}]" />' if script == _TEST else "",
     )
-    script = _BUILD + _RUN if run else _BUILD
-    return await _container(DOTNET_IMAGE, _DOTNET_USER, script, files | {"Candidate.csproj": project})
-
-
-async def _run_legacy(files: dict[str, str]) -> tuple[int, str]:
-    key = json.dumps(files, sort_keys=True)
-    if key in _legacy_outputs:
-        return 0, _legacy_outputs[key]
-    code, output = await _dotnet(files, run=True, legacy=True)
-    if code == 0:  # a failure may be temporary, so it is not kept
+    code, output = await _container(DOTNET_IMAGE, _DOTNET_USER, _BUILD + script, files | {"Candidate.csproj": project})
+    if legacy and code == 0:  # a failure may be temporary, so it is not kept
         _legacy_outputs[key] = output
     return code, output
+
+
+def _add(files: dict[str, str], name: str, content: str) -> dict[str, str]:
+    if name in files:  # it would replace the code that must be checked
+        raise ToolError(f"{name} is reserved for the sandbox")
+    return files | {name: content}
 
 
 def _compiler_errors(output: str) -> list[str]:
@@ -187,37 +200,48 @@ def _result(ok: bool | None, *details: str) -> dict:
 @server.tool()
 async def build_csharp(files: dict[str, str]) -> dict[str, Any]:
     """Compile migrated C# files together as a .NET 10 library."""
-    code, output = await _dotnet(files, run=False, legacy=False)
+    code, output = await _dotnet(files, legacy=False)
     return _result(True) if code == 0 else _result(False, *_compiler_errors(output))
 
 
 @server.tool()
-async def compare_behavior(
-    legacy_files: dict[str, str], migrated_files: dict[str, str], harness: str, cases: str
-) -> dict[str, Any]:
-    """Run one harness against legacy and migrated code and compare every line. ok is null if it cannot compare."""
-    inputs = {"Harness.cs": harness, "cases.json": cases}
-    runs = await asyncio.gather(
-        _run_legacy(legacy_files | inputs), _dotnet(migrated_files | inputs, run=True, legacy=False)
-    )
-    outputs = []
-    for (code, output), legacy in zip(runs, (True, False), strict=True):
-        if code != 0:
-            ok = None if legacy else False  # a harness that fails on legacy code says nothing about the candidate
-            side = "legacy" if legacy else "migrated"
-            if code == _BUILD_FAILED:
-                return _result(ok, f"The harness does not compile with the {side} code:", *_compiler_errors(output))
-            return _result(ok, f"The harness failed with the {side} code: {output.strip()[-2000:]}")
-        outputs.append(output.splitlines())
-    legacy_lines, migrated_lines = outputs
-    if not legacy_lines:
-        return _result(None, "The harness printed nothing, so there is nothing to compare.")
-    if len(legacy_lines) != len(migrated_lines):
-        return _result(False, f"Legacy printed {len(legacy_lines)} lines, migrated {len(migrated_lines)}.")
-    differences = [
-        f"legacy: {old} | migrated: {new}" for old, new in zip(legacy_lines, migrated_lines, strict=True) if old != new
+async def record_behavior(files: dict[str, str], program: str) -> dict[str, Any]:
+    """Run a recorder with the legacy code and return what it observed. ok is null if that is not possible."""
+    code, output = await _dotnet(_add(files, "Recorder.g.cs", program), _RUN, legacy=True)
+    if code == _BUILD_FAILED:
+        return _result(None, "The cases do not compile with the legacy code:", *_compiler_errors(output))
+    if code != 0:
+        return _result(None, f"The cases cannot be recorded: {output.strip()[-2000:]}")
+    observations = json.loads(output)
+    if any(kind == "returned" and "{}" in value for kind, value in observations):
+        return _result(None, "A case returns an object without public data, so there is nothing to compare.")
+    return _result(True) | {"observations": observations}
+
+
+@server.tool()
+async def run_tests(files: dict[str, str], tests: str, names: list[str], legacy: bool) -> dict[str, Any]:
+    """Run xUnit tests against C# files. ok is true only if every named test ran and passed."""
+    code, output = await _dotnet(_add(files, "Tests.g.cs", tests), _TEST, legacy=legacy)
+    if code == _BUILD_FAILED:
+        return _result(False, "The tests do not compile with this code:", *_compiler_errors(output))
+    try:
+        report = {test["name"]: test for test in json.loads(output.strip().split("\n")[-1])["results"]["tests"]}
+    except (ValueError, TypeError, KeyError):
+        return _result(False, f"The tests did not finish: {output.strip()[-2000:]}")
+    failures = [
+        f"{name} => {_explain(report[name]) if name in report else 'the test did not run'}"
+        for name in names
+        if name not in report or report[name]["status"] != "passed"
     ]
-    return _result(not differences, *(differences or [f"{len(legacy_lines)} cases match"]))
+    if not failures and code != 0:
+        return _result(False, f"Every test passed, but the test run failed: {output.strip()[-2000:]}")
+    return _result(not failures, *(failures or [f"{len(names)} tests pass"]))
+
+
+def _explain(test: dict) -> str:
+    message = test.get("message", test["status"])
+    values = re.search(r"^Expected: +(.*?)$.*?^Actual: +(.*?)$", message, re.MULTILINE | re.DOTALL)
+    return f"legacy: {values[1]} | migrated: {values[2]}" if values else message
 
 
 @server.tool()

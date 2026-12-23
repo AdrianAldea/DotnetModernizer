@@ -6,9 +6,9 @@
   "sql_targets": { "schema.sql": "001_schema.sql", "usp_GetTopOrders.sql": "010_get_top_orders.sql" },
   "behavior_checks": {
     "PricingCalculator.cs": {
-      "harness": "checks/PricingHarness.cs",
       "cases": "checks/pricing-cases.json",
-      "legacy_files": ["Models.cs", "PricingCalculator.cs"]
+      "legacy_files": ["Models.cs", "PricingCalculator.cs"],
+      "legacy_namespaces": ["LegacyOrders"]
     }
   },
   "sql_checks": {

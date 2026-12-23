@@ -20,6 +20,7 @@ flowchart LR
 **What it shows**
 
 - **Evidence, not "passed".** The report says how each file was verified, and says so when behavior was not tested.
+- **Tests you keep.** Expected values are recorded from the legacy code and delivered as an xUnit test class next to the migrated file.
 - **Feedback from real tools.** Compiler errors, output differences and database errors go back into the next attempt.
 - **Safe execution.** Generated code runs in throwaway containers without network, host files or root, and [tests attack them](tests/test_sandbox.py).
 - **A person in control.** Nothing is migrated before the plan is approved, and a stopped run can be resumed.
@@ -33,7 +34,7 @@ You need [uv](https://docs.astral.sh/uv/) and Docker. The .NET SDK and PostgreSQ
 ```bash
 git clone https://github.com/AdrianAldea/DotnetModernizer.git
 cd DotnetModernizer
-docker pull mcr.microsoft.com/dotnet/sdk:10.0
+docker build -t modernizer-dotnet sandbox   # .NET SDK plus xUnit
 docker pull postgres:16
 uv sync
 uv run modernizer run samples/legacy-orders
@@ -48,7 +49,7 @@ It shows the migration plan and waits for your approval. The migration takes abo
   attempt 2    usp_GetTopOrders.sql failed: ERROR: get_top_orders(1) must return {30,20,10} ...
   passed       usp_GetTopOrders.sql (executed, attempts: 3)
   passed       OrderRepository.cs (compiled, attempts: 1)
-  attempt 1    PricingCalculator.cs failed: legacy: ... => 60.12 | migrated: ... => 60.13
+  attempt 1    PricingCalculator.cs failed: midpoint rounds to even => legacy: "60.12" | migrated: "60.13"
   passed       PricingCalculator.cs (behavior, attempts: 2)
   passed       OrderService.cs (compiled, attempts: 1)
 
@@ -59,7 +60,7 @@ This demo needs no API key. It uses recorded answers, some of them wrong on purp
 
 | File | Mistake in the recorded answer | How it is caught |
 |---|---|---|
-| `PricingCalculator.cs` | Rounds midpoints up; ignores case in tier names | Output differs from the legacy code |
+| `PricingCalculator.cs` | Rounds midpoints up; ignores case in tier names | Fails xUnit tests recorded from the legacy code |
 | `usp_GetTopOrders.sql` | Ambiguous column, then wrong `NULL` order | Fails when executed on PostgreSQL |
 
 The recorded answers test the pipeline. They say nothing about how well a real model migrates code.
@@ -98,8 +99,10 @@ src/modernizer/planner.py    dependency ordering
 src/modernizer/models.py     recorded and live generators
 src/modernizer/knowledge.py  retrieval and learned lessons
 src/modernizer/checks.py     which check a file gets, and its evidence
+src/modernizer/characterization.py  xUnit tests from recorded legacy behavior
 src/modernizer/policy.py     guardrails
 src/modernizer/servers/      MCP servers: analysis, sandbox
+sandbox/                     image for the .NET containers
 knowledge/                   migration notes used for retrieval
 samples/legacy-orders/       legacy app, checks and recorded answers
 ```

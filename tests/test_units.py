@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 
+from modernizer.characterization import Cases, identifier, xunit_tests
 from modernizer.checks import check
 from modernizer.knowledge import KnowledgeBase
 from modernizer.models import Candidate, LiveGenerator, Reflection
@@ -189,10 +190,10 @@ def test_report_does_not_claim_success_for_a_failed_unit(tmp_path):
     }
     write_report("x", "live", [unit], {"A.cs": result | {"status": "passed"}}, tmp_path)
     report = (tmp_path / "report.md").read_text()
-    assert "Same output as the legacy code" in report
+    assert "Passes xUnit tests recorded from the legacy code" in report
     assert "Model notes: Kept a quirk" in report
     write_report("x", "live", [unit], {"A.cs": result | {"status": "escalated"}}, tmp_path)
-    assert "Same output as the legacy code" not in (tmp_path / "report.md").read_text()
+    assert "Passes xUnit tests" not in (tmp_path / "report.md").read_text()
     assert not (tmp_path / "src/A.cs").exists(), "a file from an earlier run must not look current"
 
 
@@ -220,21 +221,63 @@ def test_project_rejects_unusable_targets(tmp_path, targets, message):
 
 
 @pytest.mark.parametrize(
-    ("built", "compared", "expected"),
+    ("built", "recorded", "on_legacy", "on_migrated", "expected"),
     [
-        (False, False, (False, "compiled", ["build"])),  # a compile error is not a behavior difference
-        (False, True, (False, "compiled", ["build"])),
-        (True, False, (False, "behavior", ["compare"])),
-        (True, None, (None, "compiled", ["compare"])),
-        (True, True, (True, "behavior", ["compare"])),
+        (False, True, True, False, (False, "compiled", ["build"])),  # a compile error is not a behavior difference
+        (False, True, True, True, (False, "compiled", ["build"])),
+        (True, True, True, False, (False, "behavior", ["migrated"])),
+        (True, True, True, True, (True, "behavior", ["migrated"])),
+        (True, None, True, True, (None, "compiled", ["record"])),
+        (True, True, False, True, (None, "compiled", ["legacy"])),  # the tests are wrong, not the candidate
     ],
 )
-async def test_the_verdict_names_the_evidence(built, compared, expected):
+async def test_the_verdict_names_the_evidence(built, recorded, on_legacy, on_migrated, expected):
     class Tools:
         async def call(self, server, tool, **arguments):
             if tool == "build_csharp":
                 return {"ok": built, "details": ["build"]}
-            return {"ok": compared, "details": ["compare"]}
+            if tool == "record_behavior":
+                return {"ok": recorded, "details": ["record"], "observations": [["returned", "1"]] * 11}
+            legacy = arguments["legacy"]
+            return {"ok": on_legacy if legacy else on_migrated, "details": ["legacy" if legacy else "migrated"]}
 
     unit = {"id": "PricingCalculator.cs", "kind": "csharp", "target": "PricingCalculator.cs"}
-    assert await check(Project.load(SAMPLE), Tools(), unit, "class A;", []) == expected
+    verdict = await check(Project.load(SAMPLE), Tools(), unit, "class A;", [])
+    assert (verdict.ok, verdict.level, verdict.details[-1:]) == expected
+
+
+def test_generated_tests_are_readable_xunit():
+    cases = Cases(call="Tax.Of(amount)", cases=[{"name": 'zero "rate"', "given": {"amount": "0m"}}, {"name": "2nd"}])
+    code = xunit_tests("Tax.Rules.cs", cases, [["returned", "0.00"], ["threw", "FormatException"]], ["Shop"])
+    assert "public class Tax_RulesTests" in code
+    assert (
+        """    [Fact(DisplayName = "zero \\"rate\\"")]
+    public void Zero_rate()
+    {
+        var amount = 0m;
+        var result = Tax.Of(amount);
+        Assert.Equal("0.00", JsonSerializer.Serialize<object>(result, Json));
+    }
+"""
+        in code
+    )
+    assert 'Assert.Equal("FormatException", error?.GetType().Name);' in code
+
+
+@pytest.mark.parametrize(("text", "name"), [("gold discount", "Gold_discount"), ("2nd", "_2nd"), ("?", "_")])
+def test_case_names_become_method_names(text, name):
+    assert identifier(text) == name
+
+
+def test_cases_with_the_same_method_name_are_rejected():
+    with pytest.raises(ValueError, match="different names: A_b"):
+        Cases(call="x", cases=[{"name": "a b"}, {"name": "a-b"}])
+
+
+def test_generated_tests_are_delivered_only_with_accepted_code(tmp_path):
+    unit = {"id": "A.cs", "kind": "csharp", "target": "A.cs"}
+    result = {"level": "behavior", "attempts": 1, "history": [], "details": [], "code": "class A;", "tests": "// tests"}
+    write_report("x", "live", [unit], {"A.cs": result | {"status": "passed"}}, tmp_path)
+    assert (tmp_path / "tests/ATests.cs").read_text() == "// tests"
+    write_report("x", "live", [unit], {"A.cs": result | {"status": "escalated"}}, tmp_path)
+    assert not (tmp_path / "tests/ATests.cs").exists()

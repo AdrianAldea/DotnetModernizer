@@ -1,11 +1,13 @@
 """End-to-end tests with real MCP servers and the real sandbox containers."""
 
+import json
 from pathlib import Path
 
 import pytest
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
 
+from modernizer.checks import check
 from modernizer.graph import build_graph
 from modernizer.knowledge import KnowledgeBase
 from modernizer.models import ReplayGenerator
@@ -52,7 +54,7 @@ async def test_reflection_repairs_the_failing_units(tmp_path):
         "escalated": 0,
         "blocked": 0,
     }
-    assert "60.12 | migrated" in state["results"]["PricingCalculator.cs"]["history"][0]["failure"]
+    assert '"60.12" | migrated: "60.13"' in state["results"]["PricingCalculator.cs"]["history"][0]["failure"]
     assert len((tmp_path / "lessons.jsonl").read_text().splitlines()) == 3
 
 
@@ -72,23 +74,59 @@ async def test_unexecuted_sql_is_never_reported_as_passed(tmp_path):
 
 async def test_sandbox_does_not_receive_secrets(monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "secret")
-    harness = """
-    using System;
-    public static class Harness
+    code = """
+    public static class Code
     {
-        public static void Main() => Console.WriteLine(
-            (Environment.GetEnvironmentVariable("ANTHROPIC_API_KEY") ?? "none")
-    #if LEGACY
-            + " legacy"
-    #endif
-        );
+        public static string Act() => System.Environment.GetEnvironmentVariable("ANTHROPIC_API_KEY") ?? "none";
     }
+    """
+    tests = """
+    using Xunit;
+    public class Tests { [Fact(DisplayName = "case")] public void Case() => Assert.Equal("none", Code.Act()); }
     """
     async with Toolbox() as tools:
         result = await tools.call(
-            "sandbox", "compare_behavior", legacy_files={}, migrated_files={}, harness=harness, cases="[]"
+            "sandbox", "run_tests", files={"Code.cs": code}, tests=tests, names=["case"], legacy=False
         )
-    assert result["details"] == ["legacy: none legacy | migrated: none"]
+    assert result["ok"] is True
+
+
+def quirky_project(root, call, legacy):
+    (root / "src").mkdir()
+    (root / "src/Quirks.cs").write_text(f"namespace Old {{ public class Quirks {{ {legacy} }} }}")
+    (root / "cases.json").write_text(json.dumps({"call": call, "cases": [{"name": "case"}]}))
+    behavior = {"cases": "cases.json", "legacy_files": ["Quirks.cs"], "legacy_namespaces": ["Old"]}
+    return Project(
+        root=root, name="x", root_namespace="New", csharp_dir="src", sql_dir="sql",
+        behavior_checks={"Quirks.cs": behavior},
+    )  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("legacy", "migrated", "ok"),
+    [
+        ("public object Get() { return 1.50m; }", "public decimal Get() => 1.50m;", True),
+        ("public object Get() { return 1.50m; }", "public decimal Get() => 1.5m;", False),  # prints differently
+        (
+            "public object Get() { return new System.Collections.ArrayList { 1 }; }",
+            "public List<int> Get() => [1];",
+            True,
+        ),
+        ("public int Get() { throw new System.FormatException(); }", "public int Get() => 0;", False),
+        ("public int Get() { throw new System.FormatException(); }", 'public int Get() => int.Parse("x");', True),
+        ('public string Get() { return "a\\"\\n\\u2028ș"; }', 'public string Get() => "a\\"\\n\\u2028ș";', True),
+        ("public string Get() { return System.Guid.NewGuid().ToString(); }", 'public string Get() => "";', None),
+    ],
+    ids=["same", "scale", "list", "no exception", "same exception", "special characters", "random legacy"],
+)
+async def test_generated_tests_judge_the_migrated_code(tmp_path, legacy, migrated, ok):
+    project = quirky_project(tmp_path, "new Quirks().Get()", legacy)
+    unit = {"id": "Quirks.cs", "kind": "csharp", "target": "Quirks.cs"}
+    async with Toolbox() as tools:
+        verdict = await check(project, tools, unit, f"namespace New; public class Quirks {{ {migrated} }}", [])
+    assert verdict.ok is ok, verdict.details
+    assert verdict.level == ("compiled" if ok is None else "behavior")
+    assert ("class QuirksTests" in verdict.tests) == (ok is not None)
 
 
 async def test_sandbox_rejects_paths_in_file_names():

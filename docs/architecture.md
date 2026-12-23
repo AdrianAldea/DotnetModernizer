@@ -30,10 +30,21 @@ The report never says just "passed". It states the evidence.
 
 | Level | Meaning |
 |---|---|
-| `behavior` | Legacy and migrated code gave identical output on the recorded cases |
+| `behavior` | The migrated code passes xUnit tests whose expected values were recorded from the legacy code |
 | `executed` | The SQL ran on PostgreSQL and passed its assertions |
 | `compiled` | It compiles. Behavior was not tested |
 | `not executed` | No check could run, so the unit is marked `needs_review`. This includes SQL whose dependency failed to run |
+
+## Characterization tests
+
+A behavior check needs no hand-written C# program. A person lists inputs in a cases file, such as `samples/legacy-orders/checks/pricing-cases.json`: one C# expression to call, and per case the C# expressions for its variables. Then `characterization.py` and the sandbox do the rest:
+
+1. **Record.** A generated program runs every case against the legacy code and notes the returned value as JSON, or the type of the exception.
+2. **Generate.** The observations become the expected values of an xUnit test class.
+3. **Control.** The tests must pass on the legacy code. If they do not, its answers change from run to run, and the unit is marked `needs_review`.
+4. **Judge.** The same tests run on the migrated code. Every named test must have run and passed.
+
+An accepted file comes with its tests in `out/tests/`, so they keep protecting it after the migration. See [ADR 6](adr/0006-generated-characterization-tests.md).
 
 ## Pattern map
 
@@ -66,6 +77,7 @@ The report never says just "passed". It states the evidence.
 - Units run in waves. The next wave starts when every unit of the current one is done, so one slow unit delays the rest.
 - One file maps to one file. The tool does not split or merge files, and file names must be unique.
 - Only top-level `*.cs` and `*.sql` files are read. `.csproj`, `web.config`, Razor and WebForms are not handled.
-- Candidates can use only the base class library, because the sandbox cannot download NuGet packages.
+- Candidates can use only the base class library, because the sandbox cannot download NuGet packages. Only generated tests get xUnit, which is part of the image.
 - Behavior checks need legacy code that compiles on .NET 10, which means pure logic without `System.Web`.
+- Behavior checks see the returned value or the exception type. They do not see changed arguments, console output or exception messages.
 - `OrderRepository` is compiled but not run against PostgreSQL yet.

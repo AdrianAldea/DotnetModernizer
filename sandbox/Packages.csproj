@@ -1,0 +1,10 @@
+<!-- Downloads what generated tests need. Keep the version equal to _XUNIT in servers/sandbox.py. -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="xunit.v3.mtp-off" Version="[4.0.4]" />
+  </ItemGroup>
+</Project>

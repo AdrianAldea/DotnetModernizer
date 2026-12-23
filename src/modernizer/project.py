@@ -12,9 +12,9 @@ class ProjectError(ValueError):
 
 
 class BehaviorCheck(BaseModel):
-    harness: str
-    cases: str
+    cases: str  # inputs, see characterization.py
     legacy_files: list[str]
+    legacy_namespaces: list[str]
 
 
 class Project(BaseModel):

@@ -71,7 +71,9 @@ def build_unit_graph(
 
     async def verify(state: UnitState) -> Command[Literal["reflect", "__end__"]]:
         unit, attempt, history = state["unit"], state["attempt"], state.get("history", [])
-        ok, level, details = await check(project, tools, unit, state["code"], list(state["dependencies"].values()))
+        ok, level, details, tests = await check(
+            project, tools, unit, state["code"], list(state["dependencies"].values())
+        )
         failure = "\n".join(details)
         if ok is False and attempt < max_attempts:
             return Command(update={"failure": failure}, goto="reflect")
@@ -88,6 +90,7 @@ def build_unit_graph(
             "history": history,
             "target": unit["target"],
             "code": state["code"],
+            "tests": tests,
             "notes": state.get("notes_for_review", ""),
         }
         return Command(update={"results": {unit["id"]: result}}, goto=END)

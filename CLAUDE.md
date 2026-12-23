@@ -8,7 +8,7 @@ Read `docs/architecture.md` before changing the workflow and `docs/roadmap.md` b
 
 ## Commands (run in WSL)
 - `uv sync`: install
-- `docker pull mcr.microsoft.com/dotnet/sdk:10.0 && docker pull postgres:16`: get the sandbox images
+- `docker build -t modernizer-dotnet sandbox && docker pull postgres:16`: get the sandbox images
 - `uv run modernizer run samples/legacy-orders`: demo, no API key needed
 - `uv run pytest`: tests. They skip silently without Docker or the images, so check the skip count
 - `uv run ruff check . && uv run ruff format .`: lint and format
@@ -23,4 +23,4 @@ Read `docs/architecture.md` before changing the workflow and `docs/roadmap.md` b
 - Record design decisions in `docs/adr/`, and update the roadmap when an item is done.
 
 ## Current state
-Phase 1 is done. In phase 2, the container sandbox is done. Next: run a live model on the sample and record tokens, cost and pass rate.
+Phase 1 is done. In phase 2, the container sandbox and the generated xUnit tests are done. Next: run a live model on the sample and record tokens, cost and pass rate.
