@@ -449,6 +449,16 @@ async def test_an_sdk_that_does_not_exist_any_more_is_replaced_by_the_next(tmp_p
 # --- .NET Framework
 
 FRAMEWORK_SAMPLE = ROOT / "samples/net48-invoices"
+# The SDK downloads Microsoft's reference assemblies to build for .NET Framework, unless the image contains them.
+FRAMEWORK_FEED = """<configuration>
+  <packageSources><clear />
+    <add key="local" value="feed" /><add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
+  </packageSources>
+  <packageSourceMapping>
+    <packageSource key="local"><package pattern="System.*" /></packageSource>
+    <packageSource key="nuget.org"><package pattern="Microsoft.*" /></packageSource>
+  </packageSourceMapping>
+</configuration>"""
 
 
 def old_format(body: str, kind: str = "Library", properties: str = "") -> str:
@@ -464,13 +474,15 @@ async def test_a_framework_solution_moves_to_modern_net(tmp_path, sdks, configur
     sdks("framework", "10.0")
     project = tmp_path / "invoices"
     shutil.copytree(FRAMEWORK_SAMPLE, project)
-    (project / "nuget.config").write_text(LOCAL_FEED)
+    (project / "nuget.config").write_text(FRAMEWORK_FEED)
     name = "System.Configuration.ConfigurationManager"
     pack(project / "feed", name, "10.0.0", {f"lib/net8.0/{name}.dll": configuration_manager})
     store = RunStore(tmp_path / "home")
     run, out = await upgrade(store, project, tmp_path / "out", 10)
     assert run["outcome"] == "upgraded", run["problems"]
-    assert run["evidence"] == "It builds and behaves like the old version in 12 output lines of 1 program."
+    assert run["evidence"] == "It builds and behaves like the old version in 12 output lines of 1 program.", run[
+        "baseline_note"
+    ]
     assert {"delegate-begin-invoke", "code-pages", "number-format", "number-rounding"} == {
         item["id"] for item in run["assessment"]["findings"]
     }
