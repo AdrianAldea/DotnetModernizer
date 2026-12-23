@@ -1,0 +1,13 @@
+[
+  {"name": "plain order", "tier": null, "lines": [[2, 40.00]]},
+  {"name": "empty order pays the small order fee", "tier": null, "lines": []},
+  {"name": "midpoint rounds to even", "tier": null, "lines": [[1, 60.125]]},
+  {"name": "midpoint rounds to even on discount", "tier": "SILVER", "lines": [[1, 100.50]]},
+  {"name": "gold discount", "tier": "GOLD", "lines": [[1, 200.00]]},
+  {"name": "tier lookup is case sensitive", "tier": "gold", "lines": [[1, 200.00]]},
+  {"name": "unknown tier", "tier": "BRONZE", "lines": [[1, 200.00]]},
+  {"name": "quantity 99 has no bulk discount", "tier": null, "lines": [[99, 1.00]]},
+  {"name": "quantity 100 has bulk discount", "tier": null, "lines": [[100, 1.00]]},
+  {"name": "discount pushes total under the fee limit", "tier": "GOLD", "lines": [[1, 55.00]]},
+  {"name": "exactly 50 has no fee", "tier": null, "lines": [[1, 50.00]]}
+]

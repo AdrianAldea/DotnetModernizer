@@ -1,0 +1,26 @@
+namespace Orders;
+
+public sealed class Customer
+{
+    public int CustomerId { get; init; }
+    public required string Name { get; init; }
+    public string? Tier { get; init; }
+}
+
+public sealed class OrderLine
+{
+    public required string Sku { get; init; }
+    public int Quantity { get; init; }
+    public decimal UnitPrice { get; init; }
+}
+
+public sealed class Order
+{
+    public int OrderId { get; set; }
+    public int CustomerId { get; init; }
+    public decimal Total { get; set; }
+    public bool NeedsApproval { get; set; }
+    public string? CreatedBy { get; set; }
+    public DateTime CreatedAt { get; init; }
+    public List<OrderLine> Lines { get; } = [];
+}

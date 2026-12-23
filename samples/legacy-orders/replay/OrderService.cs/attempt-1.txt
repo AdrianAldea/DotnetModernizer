@@ -1,0 +1,26 @@
+namespace Orders;
+
+public sealed record OrderOptions(decimal ApprovalThreshold);
+
+public interface ICurrentUser
+{
+    string? Name { get; }
+}
+
+public sealed class OrderService(
+    IOrderRepository repository,
+    PricingCalculator pricing,
+    ICurrentUser currentUser,
+    OrderOptions options)
+{
+    public async Task<int> PlaceOrderAsync(Order order, CancellationToken cancellationToken = default)
+    {
+        var customer = await repository.GetCustomerAsync(order.CustomerId, cancellationToken)
+            ?? throw new InvalidOperationException($"Unknown customer {order.CustomerId}");
+
+        order.Total = pricing.CalculateTotal(order, customer);
+        order.NeedsApproval = order.Total > options.ApprovalThreshold;
+        order.CreatedBy = currentUser.Name;
+        return await repository.InsertOrderAsync(order, cancellationToken);
+    }
+}

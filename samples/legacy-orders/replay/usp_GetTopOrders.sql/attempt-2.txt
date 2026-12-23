@@ -1,0 +1,14 @@
+CREATE FUNCTION get_top_orders(p_customer_id integer, p_days integer DEFAULT 30)
+RETURNS TABLE (order_id integer, total numeric, created_at timestamp)
+LANGUAGE plpgsql STABLE
+AS $$
+BEGIN
+    RETURN QUERY
+    SELECT o.order_id, COALESCE(o.total, 0), o.created_at
+    FROM orders o
+    WHERE o.customer_id = p_customer_id
+      AND o.created_at >= localtimestamp - make_interval(days => p_days)
+    ORDER BY o.total DESC, o.order_id
+    LIMIT 3;
+END;
+$$;

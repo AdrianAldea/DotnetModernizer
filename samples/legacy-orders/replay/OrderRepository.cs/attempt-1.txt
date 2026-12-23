@@ -1,0 +1,58 @@
+using System.Data.Common;
+
+namespace Orders;
+
+public interface IOrderRepository
+{
+    Task<Customer?> GetCustomerAsync(int customerId, CancellationToken cancellationToken = default);
+    Task<int> InsertOrderAsync(Order order, CancellationToken cancellationToken = default);
+}
+
+// Depends on DbDataSource, so the host registers NpgsqlDataSource and this class stays provider neutral.
+public sealed class OrderRepository(DbDataSource dataSource) : IOrderRepository
+{
+    public async Task<Customer?> GetCustomerAsync(int customerId, CancellationToken cancellationToken = default)
+    {
+        await using var command = dataSource.CreateCommand(
+            "SELECT customer_id, name, tier FROM customers WHERE customer_id = @customer_id");
+        AddParameter(command, "customer_id", customerId);
+
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        if (!await reader.ReadAsync(cancellationToken))
+        {
+            return null;
+        }
+
+        return new Customer
+        {
+            CustomerId = reader.GetInt32(0),
+            Name = reader.GetString(1),
+            Tier = await reader.IsDBNullAsync(2, cancellationToken) ? null : reader.GetString(2),
+        };
+    }
+
+    public async Task<int> InsertOrderAsync(Order order, CancellationToken cancellationToken = default)
+    {
+        await using var command = dataSource.CreateCommand(
+            """
+            INSERT INTO orders (customer_id, total, needs_approval, created_by)
+            VALUES (@customer_id, @total, @needs_approval, @created_by)
+            RETURNING order_id
+            """);
+        AddParameter(command, "customer_id", order.CustomerId);
+        AddParameter(command, "total", order.Total);
+        AddParameter(command, "needs_approval", order.NeedsApproval);
+        AddParameter(command, "created_by", order.CreatedBy);
+
+        return (int)(await command.ExecuteScalarAsync(cancellationToken)
+            ?? throw new InvalidOperationException("INSERT returned no order_id."));
+    }
+
+    private static void AddParameter(DbCommand command, string name, object? value)
+    {
+        var parameter = command.CreateParameter();
+        parameter.ParameterName = name;
+        parameter.Value = value ?? DBNull.Value;
+        command.Parameters.Add(parameter);
+    }
+}

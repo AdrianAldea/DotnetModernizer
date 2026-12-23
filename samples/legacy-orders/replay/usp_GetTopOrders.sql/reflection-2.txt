@@ -1,0 +1,1 @@
+PostgreSQL sorts NULL first in DESC order and SQL Server sorts it last. Add NULLS LAST to keep the legacy order.

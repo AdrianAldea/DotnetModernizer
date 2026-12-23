@@ -1,0 +1,1 @@
+The rewrite changed two behaviors. Math.Round(value, 2) uses banker's rounding (ToEven), and a Hashtable looks up string keys case-sensitively. Keep MidpointRounding.ToEven and StringComparer.Ordinal.
