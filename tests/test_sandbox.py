@@ -3,6 +3,7 @@
 import asyncio
 
 import pytest
+from mcp.server.mcpserver.exceptions import ToolError
 
 from modernizer.servers import sandbox
 from modernizer.servers.sandbox import compare_behavior, validate_sql
@@ -97,7 +98,7 @@ async def test_failing_assertion_fails_the_unit():
 @pytest.mark.parametrize("name", ["DOTNET_IMAGE", "POSTGRES_IMAGE"])
 async def test_a_broken_sandbox_is_not_blamed_on_the_candidate(monkeypatch, name):
     monkeypatch.setattr(sandbox, name, "modernizer/missing:0")
-    with pytest.raises(RuntimeError, match="docker pull modernizer/missing:0"):
+    with pytest.raises(ToolError, match="docker pull modernizer/missing:0"):
         if name == "DOTNET_IMAGE":
             await sandbox.build_csharp({})
         else:

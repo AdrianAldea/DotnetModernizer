@@ -95,3 +95,10 @@ async def test_sandbox_rejects_paths_in_file_names():
     async with Toolbox() as tools:
         with pytest.raises(ToolError):
             await tools.call("sandbox", "build_csharp", files={"../escape.cs": "class A {}"})
+
+
+async def test_a_stopped_docker_is_explained_to_the_user(monkeypatch):
+    monkeypatch.setenv("DOCKER_HOST", "unix:///nowhere/docker.sock")
+    async with Toolbox() as tools:
+        with pytest.raises(ToolError, match="Start Docker and try again"):
+            await tools.call("sandbox", "build_csharp", files={})

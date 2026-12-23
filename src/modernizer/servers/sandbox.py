@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from mcp.server import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 
 server = MCPServer("modernizer-sandbox")
 DOTNET_IMAGE = "mcr.microsoft.com/dotnet/sdk:10.0"
@@ -104,7 +105,7 @@ async def _container(image: str, user: int, script: str, files: dict[str, str]) 
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
         )  # fmt: skip
     except FileNotFoundError as error:
-        raise RuntimeError("Docker is not installed. The sandbox needs it to run generated code.") from error
+        raise ToolError("Docker is not installed. The sandbox needs it to run generated code.") from error
 
     output = bytearray()
     try:
@@ -133,8 +134,12 @@ async def _container(image: str, user: int, script: str, files: dict[str, str]) 
 
     text = output.decode(errors="replace")
     if code not in (0, _BUILD_FAILED, _RUN_FAILED, _KILLED):
-        hint = f" Run: docker pull {image}" if "No such image" in docker_error else ""
-        raise RuntimeError(f"The sandbox container failed ({code}): {docker_error or text.strip()[-2000:]}{hint}")
+        hint = ""
+        if "No such image" in docker_error:
+            hint = f" Run: docker pull {image}"
+        elif "Docker daemon" in docker_error or "docker API" in docker_error:
+            hint = " Start Docker and try again."
+        raise ToolError(f"The sandbox container failed ({code}): {docker_error or text.strip()[-2000:]}.{hint}")
     if code == _KILLED:
         text += "\nThe container was killed. It probably reached its memory or time limit."
     return code, text
