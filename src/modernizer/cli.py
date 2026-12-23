@@ -34,7 +34,10 @@ def _print_plan(plan: list[dict]) -> None:
 
 def _print_results(update: dict) -> None:
     for unit_id, result in (update.get("results") or {}).items():
-        print(f"  {result['status']:<12} {unit_id} ({result['level']}, attempts: {result['attempts']})")
+        for entry in result["history"]:
+            print(f"  attempt {entry['attempt']}    {unit_id} failed: {entry['failure'].splitlines()[0]}")
+        evidence = f"failed: {result['level']}" if result["status"] == "escalated" else result["level"]
+        print(f"  {result['status']:<12} {unit_id} ({evidence}, attempts: {result['attempts']})")
 
 
 async def execute(settings: dict, run_id: str, *, resume: bool, auto_approve: bool) -> int:

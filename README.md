@@ -1,23 +1,61 @@
 # dotnet-modernizer
 
-A multi-agent system that migrates legacy .NET Framework and SQL Server code to .NET 10 and PostgreSQL, and **proves each migrated file as far as it can**: it compiles the C#, compares its output with the legacy code, and runs the SQL on a real database.
+[![CI](https://github.com/AdrianAldea/DotnetModernizer/actions/workflows/ci.yml/badge.svg)](https://github.com/AdrianAldea/DotnetModernizer/actions/workflows/ci.yml)
+
+AI can rewrite legacy code quickly, but it is hard to know whether the result still behaves the same. This project migrates .NET Framework and SQL Server code to .NET 10 and PostgreSQL, and **checks every migrated file with a compiler, the legacy code and a real database**. A model writes the code; it never judges its own work.
 
 Built with Python, LangGraph, MCP and retrieval over migration notes.
+
+```mermaid
+flowchart LR
+    A[Legacy C# and T-SQL] --> P[Plan by dependency]
+    P --> H{Human approves}
+    H --> G[Generate]
+    G --> V{Verify in a<br/>locked-down container}
+    V -- fails --> R[Explain the error] --> G
+    V -- passes --> O[Migrated file<br/>and evidence]
+    V -- out of attempts --> E[Escalate to a human]
+```
+
+**What it shows**
+
+- **Evidence, not "passed".** The report says how each file was verified, and says so when behavior was not tested.
+- **Feedback from real tools.** Compiler errors, output differences and database errors go back into the next attempt.
+- **Safe execution.** Generated code runs in throwaway containers without network, host files or root, and [tests attack them](tests/test_sandbox.py).
+- **A person in control.** Nothing is migrated before the plan is approved, and a stopped run can be resumed.
+
+**Status:** the pipeline works end to end on a small sample with recorded answers. It has not been measured with a live model yet; that is the next step on the [roadmap](docs/roadmap.md).
 
 ## Quick start (WSL or Linux)
 
 You need [uv](https://docs.astral.sh/uv/) and Docker. The .NET SDK and PostgreSQL run in containers.
 
 ```bash
+git clone https://github.com/AdrianAldea/DotnetModernizer.git
+cd DotnetModernizer
 docker pull mcr.microsoft.com/dotnet/sdk:10.0
 docker pull postgres:16
 uv sync
 uv run modernizer run samples/legacy-orders
 ```
 
-It shows the migration plan and waits for your approval. The results go to `out/`; start with `out/report.md`.
+It shows the migration plan and waits for your approval. The migration takes about half a minute and prints (shortened):
 
-This demo needs no API key. It uses recorded answers, two of them wrong on purpose:
+```text
+  passed       schema.sql (executed, attempts: 1)
+  passed       Models.cs (compiled, attempts: 1)
+  attempt 1    usp_GetTopOrders.sql failed: ERROR: column reference "order_id" is ambiguous
+  attempt 2    usp_GetTopOrders.sql failed: ERROR: get_top_orders(1) must return {30,20,10} ...
+  passed       usp_GetTopOrders.sql (executed, attempts: 3)
+  passed       OrderRepository.cs (compiled, attempts: 1)
+  attempt 1    PricingCalculator.cs failed: legacy: ... => 60.12 | migrated: ... => 60.13
+  passed       PricingCalculator.cs (behavior, attempts: 2)
+  passed       OrderService.cs (compiled, attempts: 1)
+
+6 of 6 units passed. Report: out/report.md
+```
+
+This demo needs no API key. It uses recorded answers, some of them wrong on purpose:
 
 | File | Mistake in the recorded answer | How it is caught |
 |---|---|---|
