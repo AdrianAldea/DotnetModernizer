@@ -24,7 +24,7 @@ flowchart LR
 - **Safe execution.** Generated code runs in throwaway containers without network, host files or root, and [tests attack them](tests/test_sandbox.py).
 - **A person in control.** Nothing is migrated before the plan is approved, and a stopped run can be resumed.
 
-**Status:** the pipeline works end to end on a small sample with recorded answers. It has not been measured with a live model yet; that is the next step on the [roadmap](docs/roadmap.md).
+**Status:** the pipeline works end to end on a small sample with recorded answers. First runs with a local 8B model are [below](#first-measurements); a proper evaluation is still on the [roadmap](docs/roadmap.md).
 
 ## Quick start (WSL or Linux)
 
@@ -87,6 +87,19 @@ uv run modernizer run samples/legacy-orders --model ollama:qwen2.5-coder:7b
 - **Ollama on Windows, this tool in WSL:** if `curl http://localhost:11434/api/version` fails in WSL, put `networkingMode=mirrored` under `[wsl2]` in `%USERPROFILE%\.wslconfig` and run `wsl --shutdown`, or install Ollama inside WSL. For an Ollama on another address, set `OLLAMA_HOST`.
 
 The report of a live run also lists the model calls, tokens and model seconds.
+
+### First measurements
+
+`qwen3:8b` on Ollama 0.40, Windows 11, AMD RX 7900 XT with 20 GB, up to 3 attempts per file. Lessons from earlier runs were deleted first.
+
+| | Run 1 | Run 2 |
+|---|---|---|
+| Files passed | 3 of 6 | 4 of 6 |
+| Passed on the first attempt | 2 | 2 |
+| Input / output tokens | 18,277 / 187,686 | 15,876 / 18,284 |
+| Duration | 58.6 min | 6.2 min |
+
+Two runs on one small sample do not measure the model. The durations are not reliable: another program used Ollama at the same time, and answers had no length limit yet, which probably explains the tokens of run 1. `OrderRepository.cs` failed every attempt because of the rule against SQL built from strings, which also blocked `OrderService.cs`.
 
 ## Commands
 

@@ -183,6 +183,20 @@ def test_a_wrong_ollama_context_is_explained(tmp_path, monkeypatch, value):
         create_generator("ollama:any", tmp_path, "Orders")
 
 
+def test_ollama_answers_have_a_length_limit(tmp_path, monkeypatch):
+    pytest.importorskip("langchain_ollama")
+    options = {}
+
+    def init_chat_model(name, **settings):
+        options.update(settings)
+        return FakeModel(None)
+
+    monkeypatch.setattr("langchain.chat_models.init_chat_model", init_chat_model)
+    monkeypatch.setenv("OLLAMA_CONTEXT_LENGTH", "8000")
+    create_generator("ollama:any", tmp_path, "Orders")
+    assert (options["num_ctx"], options["num_predict"]) == (8000, 4000)
+
+
 def test_an_unreachable_ollama_is_explained(tmp_path, monkeypatch):
     pytest.importorskip("langchain_ollama")
     monkeypatch.setenv("OLLAMA_HOST", "http://127.0.0.1:9")

@@ -7,7 +7,7 @@ LangGraph workflow, two MCP servers, retrieval, reflection, approval, checkpoint
 
 ## Phase 2: safe live runs
 - [x] Run builds, harnesses and SQL in a container without network, as a non-root user, with CPU and memory limits
-- [ ] Run a live model on the sample and record tokens, cost and pass rate
+- [ ] Run a live model on the sample and record tokens, cost and pass rate. First two runs with `qwen3:8b` are in the README; repeat them with the answer limit
 - [ ] Generate xUnit characterization tests instead of the hand-written harness
 
 **Done when** a live run needs no `--allow-unsafe-execution` flag.

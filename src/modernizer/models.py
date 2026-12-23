@@ -141,7 +141,9 @@ def _create_ollama(name: str, namespace: str, init_chat_model) -> LiveGenerator:
         raise ModelError(f"OLLAMA_CONTEXT_LENGTH must be a positive number, not {setting!r}")
     try:
         # The validation asks Ollama for its models now, so a wrong name fails before the plan is approved.
-        model = init_chat_model(name, num_ctx=int(setting), temperature=0, validate_model_on_init=True)
+        # Without num_predict, a model that repeats itself keeps generating far beyond its context.
+        limits = {"num_ctx": int(setting), "num_predict": max(int(setting) // 2, 1)}
+        model = init_chat_model(name, temperature=0, validate_model_on_init=True, **limits)
     except ImportError:
         raise
     except Exception as error:  # the client has a different error for each cause: not running, not pulled
