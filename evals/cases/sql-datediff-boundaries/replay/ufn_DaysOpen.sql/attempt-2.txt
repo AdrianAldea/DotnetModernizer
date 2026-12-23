@@ -1,0 +1,6 @@
+CREATE FUNCTION days_open(p_from timestamp, p_to timestamp)
+RETURNS integer
+LANGUAGE sql STABLE
+AS $$
+    SELECT p_to::date - p_from::date;
+$$;

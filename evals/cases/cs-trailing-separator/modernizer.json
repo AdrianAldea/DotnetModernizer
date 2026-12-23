@@ -1,0 +1,18 @@
+{
+  "name": "cs-trailing-separator",
+  "root_namespace": "Migrated",
+  "csharp_dir": "src",
+  "sql_dir": "sql",
+  "contracts": {
+    "CsvLine.cs": "class CsvLine with a public parameterless constructor and `string Format(string[] values)`."
+  },
+  "behavior_checks": {
+    "CsvLine.cs": {
+      "harness": "checks/Harness.cs",
+      "cases": "checks/cases.json",
+      "legacy_files": [
+        "CsvLine.cs"
+      ]
+    }
+  }
+}

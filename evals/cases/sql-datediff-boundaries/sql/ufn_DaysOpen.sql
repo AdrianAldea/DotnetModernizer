@@ -1,0 +1,7 @@
+CREATE FUNCTION [dbo].[ufn_DaysOpen] (@From DATETIME, @To DATETIME)
+RETURNS INT
+AS
+BEGIN
+    RETURN DATEDIFF(day, @From, @To);
+END
+GO

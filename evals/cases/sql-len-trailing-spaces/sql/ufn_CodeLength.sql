@@ -1,0 +1,7 @@
+CREATE FUNCTION [dbo].[ufn_CodeLength] (@Code NVARCHAR(50))
+RETURNS INT
+AS
+BEGIN
+    RETURN LEN(@Code);
+END
+GO

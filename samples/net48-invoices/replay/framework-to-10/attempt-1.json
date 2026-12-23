@@ -1,0 +1,17 @@
+{
+  "explanation": "Calling a delegate with BeginInvoke needs .NET Remoting, which .NET does not have. Task.Run does the same work on the thread pool.",
+  "read": [],
+  "edits": [
+    {
+      "file": "src/Invoices.Core/Exporter.cs",
+      "old": "            Encoder encoder = Encode;\n            IAsyncResult work = encoder.BeginInvoke(invoice.Customer + \";\" + invoice.Total.ToString(\"F2\"), null, null);\n            return BitConverter.ToString(encoder.EndInvoke(work));",
+      "new": "            Encoder encoder = Encode;\n            Task<byte[]> work = Task.Run(() => encoder(invoice.Customer + \";\" + invoice.Total.ToString(\"F2\")));\n            return BitConverter.ToString(work.GetAwaiter().GetResult());"
+    },
+    {
+      "file": "src/Invoices.Core/Exporter.cs",
+      "old": "using System.Text;\n",
+      "new": "using System.Text;\nusing System.Threading.Tasks;\n"
+    }
+  ],
+  "packages": []
+}

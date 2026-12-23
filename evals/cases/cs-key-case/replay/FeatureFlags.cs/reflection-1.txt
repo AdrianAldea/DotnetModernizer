@@ -1,0 +1,1 @@
+A Hashtable compares string keys case-sensitively. Use StringComparer.Ordinal.

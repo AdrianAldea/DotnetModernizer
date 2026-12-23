@@ -1,0 +1,7 @@
+namespace Migrated;
+
+public sealed class TagParser
+{
+    public IReadOnlyList<string> Parse(string csv) =>
+        csv.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+}

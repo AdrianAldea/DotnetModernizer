@@ -1,0 +1,18 @@
+{
+  "name": "cs-convert-rounds",
+  "root_namespace": "Migrated",
+  "csharp_dir": "src",
+  "sql_dir": "sql",
+  "contracts": {
+    "PointsCalculator.cs": "class PointsCalculator with a public parameterless constructor and `int ToPoints(double amount)`."
+  },
+  "behavior_checks": {
+    "PointsCalculator.cs": {
+      "harness": "checks/Harness.cs",
+      "cases": "checks/cases.json",
+      "legacy_files": [
+        "PointsCalculator.cs"
+      ]
+    }
+  }
+}

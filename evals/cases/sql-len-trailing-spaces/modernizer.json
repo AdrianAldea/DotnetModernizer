@@ -1,0 +1,12 @@
+{
+  "name": "sql-len-trailing-spaces",
+  "root_namespace": "Migrated",
+  "csharp_dir": "src",
+  "sql_dir": "sql",
+  "contracts": {
+    "ufn_CodeLength.sql": "Function code_length(p_code varchar) returning integer."
+  },
+  "sql_checks": {
+    "ufn_CodeLength.sql": "checks/check.sql"
+  }
+}

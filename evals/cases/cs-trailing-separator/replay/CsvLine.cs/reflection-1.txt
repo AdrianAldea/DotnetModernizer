@@ -1,0 +1,1 @@
+The legacy format ends every value with a separator, including the last. string.Join drops the final one.

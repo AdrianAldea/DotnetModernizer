@@ -1,0 +1,4 @@
+{
+  "trap": "LEN ignores trailing spaces; length does not",
+  "notes": []
+}

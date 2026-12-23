@@ -1,0 +1,6 @@
+namespace Migrated;
+
+public sealed class NameSorter
+{
+    public string[] Sort(string[] names) => [.. names.Order(StringComparer.Ordinal)];
+}

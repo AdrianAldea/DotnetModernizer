@@ -1,0 +1,182 @@
+"""Decides what is wrong after an upgrade by comparing it with the old version."""
+
+import re
+
+from .frameworks import FRAMEWORK, moniker, sdk_tag
+
+# NU1701 says that a package was made for .NET Framework, so it may fail when it is used.
+_OBSOLETE = ("SYSLIB", "ASPDEPR", "EXTOBSOLETE", "NU1701")
+
+
+def is_obsolete(code: str) -> bool:
+    return code.startswith(_OBSOLETE) or code in ("CS0612", "CS0618", "CS0619")
+
+
+def neutral(line: str, version: float) -> str:
+    """Hide where a program prints the version of .NET itself, for example in the path of its own folder.
+
+    Newer language data (ICU) also has a narrow space before AM and PM. That depends on the system, not on .NET.
+    """
+    line = line.replace("\u202f", " ")
+    name = r"net\d+" if version == FRAMEWORK else re.escape(moniker(version))
+    line = re.sub(rf"(?<=[/\\]){name}(?![\w-]|\.\d)", "net", line)
+    tag = re.escape("4.0" if version == FRAMEWORK else sdk_tag(version))
+    line = re.sub(rf"(?<=\.NET ){tag}\.\d+|(?<=App[/\\]){tag}\.\d+", "x", line)
+    return re.sub(rf"(?<=Version=){tag}\.0\.0", "x", line)
+
+
+_FAILED_REQUEST = re.compile(r" => (no response|500 )")
+
+
+def program_name(program: dict) -> str:
+    return " ".join([program["project"], *program.get("args", [])])
+
+
+_CRASHED = 134  # the exit code of modern .NET on Linux
+
+
+def _exit_code(run: dict) -> int:
+    """Mono ends with code 1 after an unhandled exception."""
+    return _CRASHED if run["exit"] == 1 and "Unhandled Exception:" in run["stderr"] else run["exit"]
+
+
+def expectations(result: dict, programs: list[dict], version: float) -> dict:
+    """What the old version does, from two runs of it. Whatever differs between them cannot be compared.
+
+    Output that was recorded by a person replaces what was seen here.
+    """
+    first, second = result["rounds"] or [{"tests": {}, "programs": {}}] * 2
+    unstable, tests = [], {}
+    for name, test in first["tests"].items():
+        if test["outcome"] != second["tests"].get(name, {}).get("outcome"):
+            unstable.append(f"The test {name} gives different results in two runs")
+        elif test["outcome"] == "Passed":
+            tests[name] = "Passed"
+    outputs = {}
+    for index, program in enumerate(programs):
+        one, two = first["programs"].get(str(index)), second["programs"].get(str(index))
+        name = program_name(program)
+        if program.get("recorded") is not None:
+            outputs[str(index)] = {"name": name, "lines": program["recorded"], "ignored": [], "exit": 0}
+            continue
+        if not result["rounds"]:
+            continue
+        if program.get("skip"):
+            unstable.append(f"{name} is not a program of .NET Framework, so it was not run")
+            continue
+        if not one or not two or _shape(one) != _shape(two):
+            unstable.append(f"{name} behaves differently in two runs")
+            continue
+        if one["exit"] == 124 or one["endless"]:
+            unstable.append(f"{name} did not finish, or printed without end")
+            continue
+        failed = one["exit"] != 0 or not one["lines"] or one["lines"][0].endswith("no response")
+        if failed and (program.get("auto") or result.get("stand_in") or not result["built"]):
+            # It cannot run here, for example because it needs a database, arguments or its own old version.
+            if one["exit"] != 0 or program.get("requests"):
+                unstable.append(f"{name} does not run here without help")
+            continue
+        ignored = [
+            number for number, lines in enumerate(zip(one["lines"], two["lines"], strict=True)) if len(set(lines)) > 1
+        ]
+        if ignored:
+            unstable.append(f"{name}: {len(ignored)} of {len(one['lines'])} lines change with every run")
+        outputs[str(index)] = {"name": name, "lines": one["lines"], "ignored": ignored, "exit": _exit_code(one)}
+    obsolete = {f"{item['code']} {item['file']}" for item in result["diagnostics"] if is_obsolete(item["code"])}
+    failing = [name for name, test in first["tests"].items() if test["outcome"] == "Failed"]
+    return {
+        "version": version,
+        "built": result["built"],
+        "tests": tests,
+        "outputs": outputs,
+        "unstable": unstable,
+        "failing": failing,
+        "obsolete": sorted(obsolete),
+    }
+
+
+def _shape(run: dict) -> tuple:
+    return run["endless"], run["exit"], 0 if run["endless"] else len(run["lines"])
+
+
+def compared(expected: dict) -> dict[str, int]:
+    lines = sum(len(item["lines"]) - len(item["ignored"]) for item in expected["outputs"].values())
+    return {"tests": len(expected["tests"]), "lines": lines, "programs": len(expected["outputs"])}
+
+
+def find_problems(result: dict, expected: dict, version: int) -> list[dict]:
+    """Return problems in order of importance: errors, then different behavior, then obsolete APIs."""
+
+    def problem(kind: str, message: str, file: str = "", line: int = 0, code: str = "", count: int = 1) -> dict:
+        return {"kind": kind, "message": message, "file": file, "line": line, "code": code, "count": count}
+
+    problems = [
+        problem("error", item["message"], item["file"], item["line"], item["code"])
+        for item in result["diagnostics"]
+        if item["severity"] == "error"
+    ]
+    if not result["built"]:
+        return problems or [problem("error", f"The build failed: {result['output']}")]
+
+    current = result["rounds"][0] if result["rounds"] else {"tests": {}, "programs": {}}
+    for name in expected["tests"]:
+        test = current["tests"].get(name)
+        if test is None:
+            problems.append(problem("behavior", f"The test {name} passed before and did not run now"))
+        elif test["outcome"] != "Passed":
+            problems.append(problem("behavior", f"The test {name} passed before and fails now: {test['message']}"))
+    for index, before in expected["outputs"].items():
+        after = current["programs"].get(index, {"lines": [], "exit": -1, "stderr": ""})
+        differences = _differences(before, after["lines"], expected["version"], version)
+        if after["exit"] != before["exit"]:
+            differences.append(f"exit code before: {before['exit']} | now: {after['exit']}")
+        if differences:
+            shown = "\n".join(differences[:20])
+            message = f"The output of {before['name']} changed:\n{shown}"
+            # A web app writes the reason for a failed request to its log.
+            has_failed = after["exit"] != before["exit"] or any(_FAILED_REQUEST.search(line) for line in after["lines"])
+            if has_failed and after["stderr"]:
+                message += f"\n{after['stderr'][-3000:]}"
+            problems.append(problem("behavior", message, count=len(differences)))
+    for item in result["diagnostics"]:
+        if is_obsolete(item["code"]) and item["severity"] == "warning":
+            if f"{item['code']} {item['file']}" not in expected["obsolete"]:
+                problems.append(problem("obsolete", item["message"], item["file"], item["line"], item["code"]))
+    return problems
+
+
+def _differences(before: dict, lines: list[str], old_version: int, new_version: int) -> list[str]:
+    def is_different(number: int, old: str, new: str) -> bool:
+        return number not in before["ignored"] and neutral(old, old_version) != neutral(new, new_version)
+
+    pairs = list(enumerate(zip(before["lines"], lines, strict=False)))
+    differences = [f"before: {old} | now: {new}" for number, (old, new) in pairs if is_different(number, old, new)]
+    if len(before["lines"]) == len(lines):
+        old_lines = sorted(neutral(line, old_version) for line in before["lines"])
+        if differences and old_lines == sorted(neutral(line, new_version) for line in lines):
+            return ["The lines are the same, but their order changed. The first difference:", differences[0]]
+        return differences
+    # After a missing or an extra line, all later lines are different. Only the first one says something.
+    summary = f"before: {len(before['lines'])} lines | now: {len(lines)} lines"
+    extra = [f"now: {line}" for line in lines[len(pairs) :][:5]] or [
+        f"before: {line} | now: (nothing)" for line in before["lines"][len(pairs) :][:5]
+    ]
+    return [summary, *(differences[:1] or extra)]
+
+
+def blocking(problems: list[dict]) -> list[dict]:
+    return [item for item in problems if item["kind"] != "obsolete"]
+
+
+def is_better(new: list[dict], new_built: bool, old: list[dict], old_built: bool) -> bool:
+    """Should the next attempt continue from the new state? Otherwise the change is undone."""
+    if new_built != old_built:
+        return new_built
+    if not new_built:
+        # Fixing one error often uncovers others that the compiler could not reach before.
+        return any(item not in new for item in old)
+
+    def size(problems: list[dict]) -> tuple[int, int]:
+        return sum(item["count"] for item in blocking(problems)), len(problems)
+
+    return size(new) <= size(old)

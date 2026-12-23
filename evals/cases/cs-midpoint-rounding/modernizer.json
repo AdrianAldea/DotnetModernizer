@@ -1,0 +1,18 @@
+{
+  "name": "cs-midpoint-rounding",
+  "root_namespace": "Migrated",
+  "csharp_dir": "src",
+  "sql_dir": "sql",
+  "contracts": {
+    "VatCalculator.cs": "class VatCalculator with a public parameterless constructor and `decimal Vat(decimal net)`."
+  },
+  "behavior_checks": {
+    "VatCalculator.cs": {
+      "harness": "checks/Harness.cs",
+      "cases": "checks/cases.json",
+      "legacy_files": [
+        "VatCalculator.cs"
+      ]
+    }
+  }
+}

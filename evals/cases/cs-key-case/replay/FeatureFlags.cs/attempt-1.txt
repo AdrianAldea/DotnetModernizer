@@ -1,0 +1,8 @@
+namespace Migrated;
+
+public sealed class FeatureFlags
+{
+    private static readonly Dictionary<string, bool> Flags = new(StringComparer.OrdinalIgnoreCase) { ["Export"] = true, ["Import"] = false };
+
+    public bool IsEnabled(string name) => Flags.GetValueOrDefault(name);
+}

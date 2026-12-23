@@ -1,8 +1,7 @@
-// Compiled twice, once against the legacy source and once against the migrated source.
-// Both programs read the same cases; their outputs must match exactly.
+// Compiled against the legacy source and again against the migrated source. The outputs must match.
+// The generated xUnit tests reuse this file, so the check stays useful after the migration.
 using System;
-using System.Globalization;
-using System.IO;
+using System.Collections.Generic;
 using System.Text.Json;
 #if LEGACY
 using LegacyOrders;
@@ -12,27 +11,37 @@ using Orders;
 
 public static class Harness
 {
-    public static void Main(string[] args)
+    public static IEnumerable<string> Run(string casesJson)
     {
-        CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
-        using var cases = JsonDocument.Parse(File.ReadAllText(args[0]));
-        foreach (var item in cases.RootElement.EnumerateArray())
+        using (JsonDocument cases = JsonDocument.Parse(casesJson))
         {
-            var order = new Order();
-            foreach (var line in item.GetProperty("lines").EnumerateArray())
+            foreach (JsonElement item in cases.RootElement.EnumerateArray())
             {
-                order.Lines.Add(new OrderLine
-                {
-                    Sku = "SKU",
-                    Quantity = line[0].GetInt32(),
-                    UnitPrice = line[1].GetDecimal(),
-                });
+                yield return item.GetProperty("name").GetString() + " => " + Total(item);
             }
-            var customer = new Customer { Name = "Test", Tier = item.GetProperty("tier").GetString() };
-            string result;
-            try { result = new PricingCalculator().CalculateTotal(order, customer).ToString(); }
-            catch (Exception error) { result = "threw " + error.GetType().Name; }
-            Console.WriteLine(item.GetProperty("name").GetString() + " => " + result);
+        }
+    }
+
+    private static string Total(JsonElement item)
+    {
+        var order = new Order();
+        foreach (JsonElement line in item.GetProperty("lines").EnumerateArray())
+        {
+            order.Lines.Add(new OrderLine
+            {
+                Sku = "SKU",
+                Quantity = line[0].GetInt32(),
+                UnitPrice = line[1].GetDecimal(),
+            });
+        }
+        var customer = new Customer { Name = "Test", Tier = item.GetProperty("tier").GetString() };
+        try
+        {
+            return new PricingCalculator().CalculateTotal(order, customer).ToString();
+        }
+        catch (Exception error)
+        {
+            return "threw " + error.GetType().Name;
         }
     }
 }

@@ -1,0 +1,15 @@
+{
+  "name": "sql-collation",
+  "root_namespace": "Migrated",
+  "csharp_dir": "src",
+  "sql_dir": "sql",
+  "contracts": {
+    "ufn_FindUser.sql": "Function find_user(p_login varchar) returning user_id integer, or NULL when there is no match."
+  },
+  "sql_checks": {
+    "ufn_FindUser.sql": "checks/check.sql"
+  },
+  "sql_setup": {
+    "ufn_FindUser.sql": "checks/setup.sql"
+  }
+}

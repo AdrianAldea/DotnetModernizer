@@ -1,0 +1,12 @@
+{
+  "explanation": "Code page 1252 is not available in .NET by default. Latin1 covers the same Western European characters.",
+  "read": [],
+  "edits": [
+    {
+      "file": "src/Invoices.Core/Exporter.cs",
+      "old": "Encoding.GetEncoding(1252)",
+      "new": "Encoding.Latin1"
+    }
+  ],
+  "packages": []
+}

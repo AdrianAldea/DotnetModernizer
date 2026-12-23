@@ -1,0 +1,1 @@
+SQL Server pads strings before comparing, so trailing spaces do not matter. Compare with rtrim on both sides.

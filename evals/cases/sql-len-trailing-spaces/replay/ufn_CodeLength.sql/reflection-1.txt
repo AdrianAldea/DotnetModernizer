@@ -1,0 +1,1 @@
+LEN ignores trailing spaces but counts leading ones. Use length(rtrim(value, ' ')).

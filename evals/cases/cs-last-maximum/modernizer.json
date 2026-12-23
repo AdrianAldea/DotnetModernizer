@@ -1,0 +1,18 @@
+{
+  "name": "cs-last-maximum",
+  "root_namespace": "Migrated",
+  "csharp_dir": "src",
+  "sql_dir": "sql",
+  "contracts": {
+    "Leaderboard.cs": "class Leaderboard with a public parameterless constructor and `string? Winner(string[] names, int[] scores)`."
+  },
+  "behavior_checks": {
+    "Leaderboard.cs": {
+      "harness": "checks/Harness.cs",
+      "cases": "checks/cases.json",
+      "legacy_files": [
+        "Leaderboard.cs"
+      ]
+    }
+  }
+}

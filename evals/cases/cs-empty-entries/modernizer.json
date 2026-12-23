@@ -1,0 +1,18 @@
+{
+  "name": "cs-empty-entries",
+  "root_namespace": "Migrated",
+  "csharp_dir": "src",
+  "sql_dir": "sql",
+  "contracts": {
+    "TagParser.cs": "class TagParser with a public parameterless constructor and `Parse(string csv)`, which returns an enumerable of strings."
+  },
+  "behavior_checks": {
+    "TagParser.cs": {
+      "harness": "checks/Harness.cs",
+      "cases": "checks/cases.json",
+      "legacy_files": [
+        "TagParser.cs"
+      ]
+    }
+  }
+}

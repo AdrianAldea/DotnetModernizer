@@ -1,0 +1,6 @@
+{
+  "trap": "Output columns collide with table columns in PL/pgSQL",
+  "notes": [
+    "stored-procedures"
+  ]
+}

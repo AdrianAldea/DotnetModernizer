@@ -1,0 +1,12 @@
+{
+  "explanation": "Since .NET Core 3.0, a double prints as many digits as it takes to read back the same value. The old version printed at most 15 digits, which G15 still does.",
+  "read": [],
+  "edits": [
+    {
+      "file": "src/Shared/Money.cs",
+      "old": "\"EUR \" + amount",
+      "new": "\"EUR \" + amount.ToString(\"G15\")"
+    }
+  ],
+  "packages": []
+}

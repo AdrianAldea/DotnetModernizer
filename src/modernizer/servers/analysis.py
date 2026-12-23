@@ -1,34 +1,21 @@
-"""MCP server: static analysis of legacy source. Read-only, with no file or network access."""
+"""MCP server: static analysis of legacy source. It never runs that source and has no database access.
 
+C# goes through Roslyn (see analyzer/Analyzer.cs), so dependencies are real symbols. T-SQL uses patterns.
+"""
+
+import json
 import re
+from pathlib import Path
 from typing import Any
 
-import tree_sitter_c_sharp
 from mcp.server import MCPServer
-from tree_sitter import Language, Node, Parser
+
+from .dotnet import BUILD_FAILED, SandboxError, compiler_errors, dotnet
 
 server = MCPServer("modernizer-analysis")
-_CSHARP = Language(tree_sitter_c_sharp.language())
-_TYPE_NODES = {
-    "class_declaration",
-    "interface_declaration",
-    "struct_declaration",
-    "enum_declaration",
-    "record_declaration",
-}
+_ANALYZER = Path(__file__).parent / "analyzer"
+_ANALYZER_FILES = ("Analyzer.cs", "BreakingChanges.cs", "Analyzer.csproj")
 
-CSHARP_RISKS = {
-    "sqlclient": (r"\bSql(Connection|Command|DataAdapter)\b", "SqlClient data access"),
-    "dataset": (r"\bData(Set|Table|Row)\b", "DataSet or DataTable"),
-    "sql-concatenation": (
-        r'"\s*(SELECT|INSERT|UPDATE|DELETE)\b[^;]*?"\s*\+',
-        "SQL built by concatenation (injection)",
-    ),
-    "configuration-manager": (r"\bConfigurationManager\b", "ConfigurationManager settings"),
-    "httpcontext": (r"\bHttpContext\.Current\b", "HttpContext.Current from System.Web"),
-    "non-generic-collection": (r"\b(ArrayList|Hashtable)\b", "Non-generic collection"),
-    "implicit-rounding": (r"Math\.Round\([^;]*\)", "Decimal rounding with an implicit midpoint rule"),
-}
 SQL_RISKS = {
     "identity": (r"\bIDENTITY\s*\(", "IDENTITY column"),
     "tsql-type": (r"\b(NVARCHAR|BIT|DATETIME)\b", "T-SQL data type"),
@@ -36,58 +23,99 @@ SQL_RISKS = {
     "top": (r"\bSELECT\s+TOP\b", "TOP row limit"),
     "date-functions": (r"\b(GETDATE|DATEADD|DATEDIFF)\b", "T-SQL date function"),
     "null-ordering": (r"\bORDER\s+BY\b", "ORDER BY that may depend on NULL ordering"),
+    "collation": (r"\bcollat(e|ion)\b", "Text comparison that depends on the collation"),
+    "dynamic-sql": (r"\bsp_executesql\b|\bEXEC(UTE)?\s*\(", "Dynamic SQL"),
+    "cursor": (r"\bDECLARE\s+\w+\s+CURSOR\b", "Cursor"),
+    "temp-table": (r"(?<!\w)#\w+", "Temporary table"),
+    "nolock": (r"\bNOLOCK\b", "NOLOCK hint, which PostgreSQL does not need"),
 }
 
 
-def _walk(node: Node):
-    yield node
-    for child in node.children:
-        yield from _walk(child)
+@server.tool()
+async def analyze_csharp(projects: dict[str, dict[str, str]], seconds: int = 60) -> dict[str, Any]:
+    """Analyze projects, given as {project: {file: source}}. Returns facts for every file.
+
+    A project is analyzed as a whole, because dependencies need the symbols of all its files.
+    """
+    files = {name: (_ANALYZER / name).read_text("utf-8") for name in _ANALYZER_FILES}
+    code, output = await dotnet(files | {"input.json": json.dumps(projects)}, "Analyzer.dll", seconds)
+    if code == BUILD_FAILED:
+        raise SandboxError("The analyzer does not compile:\n" + "\n".join(compiler_errors(output)))
+    if code != 0:
+        raise SandboxError(f"The analyzer stopped with exit code {code}: {output[-2000:]}")
+    return json.loads(output)
 
 
-def _risks(source: str, rules: dict[str, tuple[str, str]]) -> list[dict]:
-    found = []
-    for rule, (pattern, description) in rules.items():
-        match = re.search(pattern, source, re.IGNORECASE | re.DOTALL)
-        if match:
-            line = source.count("\n", 0, match.start()) + 1
-            found.append({"id": rule, "description": description, "line": line})
-    return found
+# Projects since .NET 6 use these without declaring them. Without them, few symbols would resolve.
+_IMPLICIT_USINGS = "\n".join(
+    f"global using global::{name};"
+    for name in (
+        "System",
+        "System.Collections.Generic",
+        "System.IO",
+        "System.Linq",
+        "System.Net.Http",
+        "System.Threading",
+        "System.Threading.Tasks",
+    )
+)
+
+
+_LARGE = 30_000_000  # characters
+_SCAN_SECONDS = 600
 
 
 @server.tool()
-def analyze_csharp(source: str) -> dict[str, Any]:
-    """List the declared types, referenced identifiers and migration risks of one C# file."""
-    root = Parser(_CSHARP).parse(source.encode()).root_node
-    declares, references = set(), set()
-    for node in _walk(root):
-        if node.type in _TYPE_NODES and (name := node.child_by_field_name("name")):
-            declares.add(name.text.decode())
-        elif node.type == "identifier":
-            references.add(node.text.decode())
-    return {
-        "declares": sorted(declares),
-        "references": sorted(references - declares),
-        "risks": _risks(source, CSHARP_RISKS),
-        "parse_errors": root.has_error,
+async def find_breaking_changes(
+    files: dict[str, str], groups: list[dict[str, list[str]]] | None = None
+) -> dict[str, Any]:
+    """Find code in a .NET solution that behaves differently in newer versions.
+
+    A group is a project: {"files": its own files, "context": files of the projects it uses}. Without groups,
+    everything is one project. Then types with the same name in different projects hide each other.
+    Returns {"found": [{"id", "since", "description", "file", "line"}]}.
+    """
+    groups = groups or [{"files": list(files), "context": []}]
+    if sum(len(files[name]) for group in groups for name in group["files"] + group["context"]) > _LARGE:
+        groups = [{"files": group["files"], "context": []} for group in groups]
+    projects = {
+        str(index): {"@usings.cs": _IMPLICIT_USINGS}
+        | {f"@{name}": files[name] for name in group["context"]}
+        | {name: files[name] for name in group["files"]}
+        for index, group in enumerate(groups)
     }
+    analyzed = await analyze_csharp(projects, _SCAN_SECONDS)
+    found = [
+        change | {"file": file}
+        for project in analyzed.values()
+        for file, facts in project.items()
+        for change in facts["breakingChanges"]
+    ]
+    return {"found": sorted(found, key=lambda change: (change["file"], change["line"], change["id"]))}
 
 
 @server.tool()
 def analyze_tsql(source: str) -> dict[str, Any]:
     """List the declared objects, referenced objects and migration risks of one T-SQL script."""
     code = re.sub(r"--[^\n]*|/\*.*?\*/", " ", source, flags=re.DOTALL).replace("[", "").replace("]", "")
-    declares = re.findall(r"\bCREATE\s+(?:TABLE|VIEW|PROC(?:EDURE)?|FUNCTION)\s+([\w.]+)", code, re.IGNORECASE)
-    references = re.findall(r"\b(?:FROM|JOIN|INTO|UPDATE|REFERENCES|EXEC)\s+([\w.]+)", code, re.IGNORECASE)
+    objects = r"\bCREATE\s+(?:OR\s+ALTER\s+)?(?:TABLE|VIEW|PROC(?:EDURE)?|FUNCTION)\s+([\w.]+)"
+    uses = r"\b(?:FROM|JOIN|INTO|UPDATE|REFERENCES|EXEC|APPLY)\s+([\w.]+)"
 
     def bare(names: list[str]) -> set[str]:
         return {name.split(".")[-1] for name in names}
 
+    declares = bare(re.findall(objects, code, re.IGNORECASE))
+    # Functions are called in expressions, so every schema-qualified name counts too.
+    references = bare(re.findall(uses, code, re.IGNORECASE) + re.findall(r"\bdbo\.\w+", code, re.IGNORECASE))
+    risks = []
+    for rule, (pattern, description) in SQL_RISKS.items():
+        if match := re.search(pattern, source, re.IGNORECASE):
+            line = source.count("\n", 0, match.start()) + 1
+            risks.append({"id": rule, "description": description, "line": line})
     return {
-        "declares": sorted(bare(declares)),
-        "references": sorted(bare(references) - bare(declares)),
-        "risks": _risks(source, SQL_RISKS),
-        "parse_errors": False,
+        "declares": sorted(declares),
+        "references": sorted(references - declares),
+        "risks": sorted(risks, key=lambda risk: risk["line"]),
     }
 
 

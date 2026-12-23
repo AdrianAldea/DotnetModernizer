@@ -1,66 +1,175 @@
 # dotnet-modernizer
 
-A multi-agent system that migrates legacy .NET Framework and SQL Server code to .NET 10 and PostgreSQL, and **proves each migrated file as far as it can**: it compiles the C#, compares its output with the legacy code, and runs the SQL on a real database.
+Moves .NET code forward and **proves that it still behaves the same**. AI writes the changes. Compilers, tests and side-by-side runs of the old and new version decide what is accepted.
 
-Built with Python, LangGraph, MCP and retrieval over migration notes.
+| | Upgrade | Rewrite |
+|---|---|---|
+| For | A whole solution: .NET Framework 4.x, .NET Core or .NET 5 to 10 | Single files from .NET Framework and SQL Server |
+| Result | .NET 8, 9, 10 or 11 | .NET 10 and PostgreSQL |
+| Command | `modernizer upgrade` | `modernizer run` |
+
+Built with Python, LangGraph, MCP, Roslyn, FastAPI and React.
+
+![Overview of a finished upgrade from .NET 6 to .NET 10](docs/images/upgrade.png)
+
+## Why comparing matters
+
+The sample is a small .NET 6 solution. After changing the target framework to .NET 10, it needs one fix to compile. Then **four of its five results are different, without any warning**:
+
+| Code | .NET 6 | .NET 10 |
+|---|---|---|
+| `(int)9_500_000_000.0` | Negative number | Largest `int` |
+| `ids.Contains(x.Id)` in an expression | Works | `ArgumentException` |
+| `BinaryFormatter` | Works | Always throws |
+| `SpecialFolder.Personal` on Linux | Home folder | Documents folder |
+
+The tool finds these places in advance with Roslyn, measures the difference, and lets the AI fix them.
+
+The older the version, the more of these there are. All of the following compile, and all are measured on real SDKs:
+
+| Code | Old result | New result | Changed in |
+|---|---|---|---|
+| `2.675.ToString("F2")` | `2.68` | `2.67` | .NET Core 3.0 |
+| `Encoding.GetEncoding(1252)` | Works | Throws | .NET, unlike .NET Framework |
+| `action.BeginInvoke(…)` on a delegate | Works | Throws | .NET, unlike .NET Framework |
+| `app.UseMvc()` | Works | Throws at startup | ASP.NET Core 3.0 |
+| `(decimal)0.1234567890123456789` from a `double` | `0.123456789012346` | `0.1234567890123456773698862321` | .NET 11 |
+
+## Supported versions
+
+| From | To | How the old version is run |
+|---|---|---|
+| .NET Framework 4.x | 8, 9, 10, 11 | On Mono, see [.NET Framework](#net-framework) |
+| .NET Core 1.0, 1.1, 2.0 | 8, 9, 10, 11 | On .NET Core 2.1, because Microsoft has no image for them |
+| .NET Core 2.1, 3.1 | 8, 9, 10, 11 | On its own SDK |
+| .NET Core 2.2, 3.0 | 8, 9, 10, 11 | On .NET Core 3.1, because Microsoft has no image for them |
+| .NET 5, 6, 7, 8, 9, 10 | Every later version from 8 to 11 | On its own SDK |
+
+The tool goes to the target in one step. Notes and rules for all versions in between are applied.
 
 ## Quick start (WSL or Linux)
 
-You need [uv](https://docs.astral.sh/uv/), the .NET 10 SDK, Docker and `psql` (`sudo apt install postgresql-client`).
+You need [uv](https://docs.astral.sh/uv/), Docker, git and Node 22. The .NET SDKs run in containers.
+
+```bash
+docker pull mcr.microsoft.com/dotnet/sdk:6.0
+docker pull mcr.microsoft.com/dotnet/sdk:10.0
+uv sync --extra web
+(cd web && npm ci && npm run build)
+uv run modernizer serve samples/net6-warehouse
+```
+
+Open <http://localhost:8000>. For the terminal, use `uv run modernizer upgrade samples/net6-warehouse`; it needs neither Node nor the `web` extra.
+
+The demo needs no API key. It plays back recorded AI answers. One of them is wrong on purpose: it replaces the obsolete password API with a stronger algorithm. That compiles, but every stored password would stop working. The comparison catches it.
+
+## Upgrade your own solution
+
+```bash
+uv sync --extra web --extra anthropic            # or: azure, ollama
+export ANTHROPIC_API_KEY=...
+uv run modernizer upgrade ~/code/shop --to 10 --model anthropic:claude-sonnet-5-6
+```
+
+1. It copies the solution and shows a plan. Your folder is only read.
+2. After your approval, it builds the old version and runs it twice, to learn what it does.
+3. It updates target frameworks, `global.json`, packages that follow the .NET version, Dockerfiles and pipelines. This part uses no AI.
+4. It builds the new version and compares it. The AI fixes what broke, up to five times.
+5. It writes `out/<run-id>/` with a report, the upgraded solution and `upgrade.patch`.
+
+Without `--model`, it does everything except the fixes and reports the open problems. That is often enough for a small upgrade.
+
+### What is compared
+
+| What | How |
+|---|---|
+| Unit tests | Found automatically. Every test that passed before must pass again |
+| Web apps | Started automatically and asked for `/`. Name more requests in `upgrade.json` |
+| Command line programs | Run without arguments automatically. For more, `--check "src/Shop.Cli report --month 5"` or `upgrade.json` |
+
+```json
+{
+  "solution": "Shop.sln",
+  "checks": [
+    { "project": "src/Shop.Cli", "args": ["report"] },
+    { "project": "src/Shop.Api", "requests": [
+      { "path": "/products" },
+      { "method": "POST", "path": "/orders", "body": { "productId": 1 } }
+    ] }
+  ]
+}
+```
+
+**If nothing can be compared, the report says that the result only compiles.** Programs run without network, so checks that need a database or another service cannot work.
+
+### .NET Framework
+
+.NET Framework runs only on Windows. To compare anyway, the old version runs on [Mono](https://www.mono-project.com/) in a container. Build that image once, then try the sample:
+
+```bash
+docker build --tag modernizer-framework docker/framework
+uv run modernizer upgrade samples/net48-invoices
+```
+
+What happens to the projects:
+
+- Old project files become short SDK-style files. `packages.config` moves into the project file. Files that were never compiled stay excluded.
+- Parts of .NET Framework that are packages now, such as `System.Configuration`, are added as packages.
+- **ASP.NET applications (System.Web) stay on .NET Framework**, because they must be ported to ASP.NET Core by hand. The libraries they use then target both versions, so you can move step by step.
+- Windows Forms and WPF projects are converted for `net10.0-windows`. They can be compiled, but not run and compared.
+- What has no successor, such as Remoting or MSMQ, is listed with file and line before you approve the plan.
+
+Mono is close to .NET Framework but not the same, see the [limits](docs/architecture.md#limits-of-upgrades). For full certainty, run the old program on Windows, save its output to a file in the solution, and name it in `upgrade.json`:
+
+```json
+{ "checks": [{ "project": "src/Shop.Cli", "args": ["report"], "expected": "recorded/report.txt" }] }
+```
+
+### Good to know
+
+- Pull the image of each version you use: `docker pull mcr.microsoft.com/dotnet/sdk:8.0`. The tool tells you which ones are missing.
+- .NET 8 and 9 are out of support since 10 November 2026. They still work as targets, with a warning.
+- `.modernizer/` keeps a copy of each upgraded solution, so that a run can continue later. Delete it when you no longer need it.
+- A live model receives parts of your source code. Check that you may share it. Passwords in connection strings are hidden first, but other secrets are not detected.
+- Read the [known limits](docs/architecture.md#limits-of-upgrades).
+
+## Rewrite legacy files
+
+For SQL Server scripts, and for code that needs a new design instead of an upgrade:
 
 ```bash
 docker compose up -d
 export SANDBOX_DATABASE_URL=postgresql://postgres:postgres@localhost:5433/postgres
-uv sync
 uv run modernizer run samples/legacy-orders
 ```
 
-It shows the migration plan and waits for your approval. The results go to `out/`; start with `out/report.md`.
+Each file is rewritten, compiled and compared with the output of the legacy code. SQL runs on a real PostgreSQL. `modernizer init <folder>` prepares your own project. See the [architecture](docs/architecture.md) for details and limits.
 
-This demo needs no API key. It uses recorded answers, two of them wrong on purpose:
+`modernizer eval` measures how well a model handles 24 small rewrites with known traps. See [evals](evals/README.md).
 
-| File | Mistake in the recorded answer | How it is caught |
-|---|---|---|
-| `PricingCalculator.cs` | Rounds midpoints up; ignores case in tier names | Output differs from the legacy code |
-| `usp_GetTopOrders.sql` | Ambiguous column, then wrong `NULL` order | Fails when executed on PostgreSQL |
+## How well it works
 
-The recorded answers test the pipeline. They say nothing about how well a real model migrates code.
-
-## Use a live model
-
-**A live model's code is executed on your machine.** Use a disposable VM or container with nothing valuable in it.
-
-```bash
-uv sync --extra anthropic            # or: azure, ollama
-export ANTHROPIC_API_KEY=...
-uv run modernizer run samples/legacy-orders --model anthropic:claude-sonnet-5-6 --allow-unsafe-execution
-```
+- **Upgrades without AI:** tested on [73 real sample projects](docs/real-projects.md). 63 could be built in the test environment. All 63 were upgraded to .NET 10, and 46 of them were compared, with identical output.
+- **.NET Framework:** 450 old project files from Microsoft's samples were converted. [363 of the 442 that could be tried](docs/real-projects.md#net-framework-projects) build again, and the other 79 need parts of Windows that the test environment did not have. One real library, ServiceStack.Text from 2016, was moved from .NET Framework 4.0 to .NET 10 with a two-line fix. The comparison found that its JSON changes.
+- **Breaking changes:** the notes that guide the model are [tested](tests/test_claims.py) on .NET Core 2.1 and 3.1, .NET 5 to 11, and Mono.
+- **AI fixes: not measured yet.** Everything with AI was tested with recorded answers. Results with a live model will follow here.
 
 ## Commands
 
 | Command | Purpose |
 |---|---|
-| `modernizer run <project>` | Start a run and ask for plan approval |
-| `modernizer run <project> --yes` | Approve the plan automatically |
-| `modernizer run <project> --max-attempts 1` | Turn reflection off, to measure what it adds |
+| `modernizer upgrade <folder> --to 10` | Upgrade a solution |
+| `modernizer run <folder>` | Rewrite legacy files |
+| `modernizer init <folder>` | Prepare a folder for `run` |
+| `modernizer serve <folder>...` | Open the web app |
 | `modernizer resume <run-id>` | Continue a paused or crashed run |
-| `uv run pytest` | Run the tests |
+| `modernizer eval` | Measure a model on rewrites |
+| `uv run pytest`, `npm test` in `web/` | Run the tests. They skip what Docker or the database cannot support |
 
 ## Documentation
 
-- [Architecture and pattern map](docs/architecture.md)
+- [Architecture, pattern map, security and limits](docs/architecture.md)
+- [Test on 73 real projects](docs/real-projects.md)
+- [Evaluation](evals/README.md)
 - [Roadmap](docs/roadmap.md)
 - [Decision log](docs/adr/)
-
-## Layout
-
-```text
-src/modernizer/graph.py      LangGraph workflow
-src/modernizer/planner.py    dependency ordering
-src/modernizer/models.py     recorded and live generators
-src/modernizer/knowledge.py  retrieval and learned lessons
-src/modernizer/policy.py     guardrails
-src/modernizer/servers/      MCP servers: analysis, sandbox
-knowledge/                   migration notes used for retrieval
-samples/legacy-orders/       legacy app, checks and recorded answers
-```
