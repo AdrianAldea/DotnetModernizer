@@ -41,12 +41,20 @@ class Project(BaseModel):
         return project
 
     def _check_names(self) -> None:
-        """A misspelled name would silently turn a check off, so it is an error."""
+        """A misspelled name would silently turn a check off, so it is an error. So is an unusable target."""
         known = {source["id"] for source in self.sources()}
         if not known:
             raise ProjectError(f"No .cs files in {self.csharp_dir}/ and no .sql files in {self.sql_dir}/")
         if unknown := {*self.sql_targets, *self.sql_checks, *self.behavior_checks} - known:
             raise ProjectError(f"modernizer.json names files that do not exist: {', '.join(sorted(unknown))}")
+        owners: dict[str, str] = {}
+        for unit_id in sorted(known):
+            target = self.target(unit_id)
+            if not target or Path(target).name != target:
+                raise ProjectError(f"The target of {unit_id} must be a plain file name: {target!r}")
+            if other := owners.get(target.lower()):  # one would overwrite the other
+                raise ProjectError(f"{other} and {unit_id} have the same target: {target}")
+            owners[target.lower()] = unit_id
 
     def read(self, relative: str) -> str:
         path = (self.root / relative).resolve()

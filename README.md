@@ -39,7 +39,7 @@ uv sync
 uv run modernizer run samples/legacy-orders
 ```
 
-It shows the migration plan and waits for your approval. The migration takes about half a minute and prints (shortened):
+It shows the migration plan and waits for your approval. The migration takes about 20 seconds and prints (shortened):
 
 ```text
   passed       schema.sql (executed, attempts: 1)
@@ -97,6 +97,7 @@ src/modernizer/graph.py      LangGraph workflow
 src/modernizer/planner.py    dependency ordering
 src/modernizer/models.py     recorded and live generators
 src/modernizer/knowledge.py  retrieval and learned lessons
+src/modernizer/checks.py     which check a file gets, and its evidence
 src/modernizer/policy.py     guardrails
 src/modernizer/servers/      MCP servers: analysis, sandbox
 knowledge/                   migration notes used for retrieval

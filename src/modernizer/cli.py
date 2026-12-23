@@ -40,7 +40,7 @@ def _print_results(update: dict) -> None:
         print(f"  {result['status']:<12} {unit_id} ({evidence}, attempts: {result['attempts']})")
 
 
-async def execute(settings: dict, run_id: str, *, resume: bool, auto_approve: bool) -> int:
+async def execute(settings: dict, run_id: str, *, auto_approve: bool) -> int:
     project = Project.load(Path(settings["project"]))
     generator = create_generator(settings["model"], project.root, project.root_namespace)
     # Lessons from recorded answers contain the solutions of the sample, which would flatter a live model.
@@ -52,11 +52,9 @@ async def execute(settings: dict, run_id: str, *, resume: bool, auto_approve: bo
         graph = build_graph(
             project, tools, generator, knowledge, max_attempts=settings["max_attempts"], checkpointer=saver
         )
-        if resume and not (await graph.aget_state(config)).created_at:
-            resume = False  # the run stopped before its first checkpoint, so start it from the beginning
-        pending = None if resume else {}
-        while True:
-            snapshot = await graph.aget_state(config)
+        snapshot = await graph.aget_state(config)
+        pending = None if snapshot.created_at else {}  # {} starts the run, None continues from its last checkpoint
+        while pending is not None or snapshot.next:
             if snapshot.interrupts:
                 _print_plan(snapshot.interrupts[0].value["plan"])
                 if not auto_approve and not sys.stdin.isatty():
@@ -64,15 +62,13 @@ async def execute(settings: dict, run_id: str, *, resume: bool, auto_approve: bo
                     return 0
                 answer = auto_approve or input("Approve this plan? [y/N] ").strip().lower() == "y"
                 pending = Command(resume=answer)
-            elif resume and not snapshot.next:
-                break
             async for update in graph.astream(pending, config, stream_mode="updates"):
                 for node, change in update.items():
                     if node in ("migrate", "dispatch") and change:
                         _print_results(change)
-            resume = True
             pending = None
-        state = (await graph.aget_state(config)).values
+            snapshot = await graph.aget_state(config)
+        state = snapshot.values
 
     if not state.get("approved"):
         print("Plan rejected. Nothing was migrated.")
@@ -118,7 +114,7 @@ def main() -> None:
 
     print(f"Run {run_id}")
     try:
-        code = asyncio.run(execute(settings, run_id, resume=arguments.command == "resume", auto_approve=arguments.yes))
+        code = asyncio.run(execute(settings, run_id, auto_approve=arguments.yes))
     except* (
         ToolError,
         PlanError,
@@ -131,6 +127,9 @@ def main() -> None:
             error = error.exceptions[0]
         print(f"Run stopped: {error}\nContinue with: modernizer resume {run_id}", file=sys.stderr)
         code = 2
+    except* (KeyboardInterrupt, EOFError):  # Ctrl+C or Ctrl+D
+        print(f"\nRun paused. Continue with: modernizer resume {run_id}", file=sys.stderr)
+        code = 130
     except* Exception:  # for example a rate limit or a network error of a live model
         print(f"Run stopped unexpectedly. Continue with: modernizer resume {run_id}", file=sys.stderr)
         raise

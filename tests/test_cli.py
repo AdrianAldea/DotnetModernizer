@@ -39,3 +39,15 @@ def test_a_run_that_stopped_before_its_first_step_can_be_resumed(tmp_path, monke
     output = capsys.readouterr().out
     assert "Migration plan" in output
     assert "Plan rejected" not in output
+
+
+@pytest.mark.parametrize("interruption", [KeyboardInterrupt, EOFError])
+def test_an_interrupted_run_says_how_to_continue(tmp_path, monkeypatch, capsys, interruption):
+    monkeypatch.chdir(tmp_path)
+
+    async def interrupted(*_, **__):
+        raise interruption
+
+    monkeypatch.setattr(cli, "execute", interrupted)
+    assert modernizer(monkeypatch, "run", tmp_path) == 130
+    assert "Run paused. Continue with: modernizer resume" in capsys.readouterr().err
