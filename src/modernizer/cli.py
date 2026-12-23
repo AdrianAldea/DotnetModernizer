@@ -12,9 +12,9 @@ from langgraph.types import Command
 
 from .graph import build_graph
 from .knowledge import KnowledgeBase
-from .models import create_generator
+from .models import ModelError, create_generator
 from .planner import PlanError
-from .project import Project
+from .project import Project, ProjectError
 from .report import write_report
 from .tools import Toolbox, ToolError
 
@@ -40,13 +40,17 @@ def _print_results(update: dict) -> None:
 async def execute(settings: dict, run_id: str, *, resume: bool, auto_approve: bool) -> int:
     project = Project.load(Path(settings["project"]))
     generator = create_generator(settings["model"], project.root, project.root_namespace)
-    knowledge = KnowledgeBase(KNOWLEDGE, HOME / "lessons.jsonl")
+    # Lessons from recorded answers contain the solutions of the sample, which would flatter a live model.
+    lessons = "lessons-replay.jsonl" if settings["model"] == "replay" else "lessons.jsonl"
+    knowledge = KnowledgeBase(KNOWLEDGE, HOME / lessons)
     config = {"configurable": {"thread_id": run_id}, "recursion_limit": 1000, "max_concurrency": 4}
 
     async with AsyncSqliteSaver.from_conn_string(str(HOME / "runs.sqlite")) as saver, Toolbox() as tools:
         graph = build_graph(
             project, tools, generator, knowledge, max_attempts=settings["max_attempts"], checkpointer=saver
         )
+        if resume and not (await graph.aget_state(config)).created_at:
+            resume = False  # the run stopped before its first checkpoint, so start it from the beginning
         pending = None if resume else {}
         while True:
             snapshot = await graph.aget_state(config)
@@ -112,12 +116,21 @@ def main() -> None:
     print(f"Run {run_id}")
     try:
         code = asyncio.run(execute(settings, run_id, resume=arguments.command == "resume", auto_approve=arguments.yes))
-    except* (ToolError, PlanError, FileNotFoundError) as group:  # MCP task groups wrap every error
+    except* (
+        ToolError,
+        PlanError,
+        ProjectError,
+        ModelError,
+        FileNotFoundError,
+    ) as group:  # MCP task groups wrap every error
         error: BaseException = group
         while isinstance(error, BaseExceptionGroup):
             error = error.exceptions[0]
         print(f"Run stopped: {error}\nContinue with: modernizer resume {run_id}", file=sys.stderr)
         code = 2
+    except* Exception:  # for example a rate limit or a network error of a live model
+        print(f"Run stopped unexpectedly. Continue with: modernizer resume {run_id}", file=sys.stderr)
+        raise
     sys.exit(code)
 
 

@@ -8,8 +8,13 @@ LEVELS = {
     "executed": "Ran on PostgreSQL and passed its assertions",
     "compiled": "Compiles only; behavior was NOT tested",
     "not executed": "NOT executed",
-    "policy": "Rejected by policy rules",
     "none": "Not attempted",
+}
+FAILURES = {
+    "behavior": "Output differs from the legacy code, or the harness failed",
+    "executed": "Failed on PostgreSQL",
+    "compiled": "Does not compile",
+    "policy": "Rejected by policy rules",
 }
 
 
@@ -36,18 +41,21 @@ def write_report(name: str, model: str, plan: list[dict], results: dict[str, dic
     lines += ["", "| Source | Target | Status | Attempts | Evidence |", "|---|---|---|---|---|"]
     for unit in plan:
         result = results[unit["id"]]
-        lines.append(
-            f"| {unit['id']} | {unit['target']} | {result['status']} | {result['attempts']} "
-            f"| {LEVELS[result['level']]} |"
-        )
+        evidence = (FAILURES if result["status"] == "escalated" else LEVELS)[result["level"]]
+        lines.append(f"| {unit['id']} | {unit['target']} | {result['status']} | {result['attempts']} | {evidence} |")
     for unit in plan:
         result = results[unit["id"]]
-        if result["status"] in ("passed", "needs_review"):
-            path = out / ("sql" if unit["kind"] == "sql" else "src") / unit["target"]
+        path = out / ("sql" if unit["kind"] == "sql" else "src") / unit["target"]
+        if result["status"] not in ("passed", "needs_review"):
+            path.unlink(missing_ok=True)  # an earlier run may have left a version that passed
+        else:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(result["code"], encoding="utf-8")
-        if result["history"]:
+        if result["history"] or result.get("notes") or result["status"] == "needs_review":
             lines += ["", f"## {unit['id']}"]
+            lines += ["", f"Model notes: {result['notes']}"] if result.get("notes") else []
+            if result["status"] == "needs_review":
+                lines += ["", "Needs review:", "", "```text", *result["details"], "```"]
             for entry in result["history"]:
                 lines += ["", f"Attempt {entry['attempt']} failed:", "", "```text", entry["failure"], "```"]
                 lines += ["", f"Lesson: {entry['lesson']}"] if entry["lesson"] else []

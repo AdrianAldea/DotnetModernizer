@@ -22,7 +22,7 @@ flowchart TD
     end
 ```
 
-A **unit** is one legacy file. A unit starts only after everything it depends on was accepted. If a dependency is escalated, its dependents are marked as blocked.
+A **unit** is one legacy file. A unit starts only after everything it depends on was accepted. A `needs_review` unit counts as accepted, so its dependents build on code that no check has run. If a dependency is escalated, its dependents are marked as blocked.
 
 ## Verification levels
 
@@ -45,7 +45,7 @@ The report never says just "passed". It states the evidence.
 | Evaluator-optimizer | `generate` and `verify` | A compiler and a database judge better than a second model |
 | Reflection | `reflect` | A raw error often hides the root cause |
 | RAG | `knowledge.py`, `knowledge/` | Models forget migration traps such as `NULL` ordering |
-| Long-term memory | `lessons.jsonl` | A verified fix should help the next file |
+| Long-term memory | `lessons.jsonl`; recorded runs use their own file | A verified fix should help the next file |
 | Tool use over MCP | `tools.py`, `servers/` | Tools run in separate processes with separate rights |
 | Human-in-the-loop | `approve` with `interrupt` | A person owns the plan |
 | Durable execution | SQLite checkpointer | Runs can pause for days or survive a crash |

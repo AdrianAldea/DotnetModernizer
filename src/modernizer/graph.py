@@ -36,6 +36,7 @@ class UnitState(TypedDict, total=False):
     attempt: int
     notes: list[dict]
     code: str
+    notes_for_review: str
     failure: str
     history: Annotated[list[dict], operator.add]
     results: Annotated[dict[str, dict], _merge]
@@ -66,7 +67,7 @@ def build_unit_graph(
                 "history": state.get("history", []),
             }
         )
-        return {"code": candidate.code}
+        return {"code": candidate.code, "notes_for_review": candidate.notes}
 
     async def check(state: UnitState) -> tuple[bool | None, str, list[str]]:
         """Return (ok, level, details). ok is None when the check could not run."""
@@ -100,7 +101,7 @@ def build_unit_graph(
             harness=project.read(behavior.harness),
             cases=project.read(behavior.cases),
         )
-        return result["ok"], "behavior", result["details"]
+        return result["ok"], "behavior" if result["ok"] is not None else "compiled", result["details"]
 
     async def verify(state: UnitState) -> Command[Literal["reflect", "__end__"]]:
         ok, level, details = await check(state)
@@ -121,6 +122,7 @@ def build_unit_graph(
             "history": history,
             "target": unit["target"],
             "code": state["code"],
+            "notes": state.get("notes_for_review", ""),
         }
         return Command(update={"results": {unit["id"]: result}}, goto=END)
 

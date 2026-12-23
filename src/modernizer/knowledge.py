@@ -1,6 +1,6 @@
 """Retrieval over migration notes and over lessons learned in earlier runs.
 
-BM25 suits this corpus: queries are full of exact API names. Phase 2 adds vectors behind `search`.
+BM25 suits this corpus: queries are full of exact API names. Phase 4 may add vectors behind `search`.
 """
 
 import json

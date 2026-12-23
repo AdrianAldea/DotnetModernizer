@@ -77,7 +77,7 @@ def _archive(files: dict[str, str]) -> bytes:
     with tarfile.open(fileobj=buffer, mode="w") as archive:
         for name, content in files.items():
             if Path(name).name != name:
-                raise ValueError(f"File names must not contain a path: {name}")
+                raise ToolError(f"File names must not contain a path: {name}")
             data = content.encode()
             entry = tarfile.TarInfo(name)
             entry.size = len(data)
@@ -161,7 +161,7 @@ def _compiler_errors(output: str) -> list[str]:
     return sorted(set(errors)) or [output.strip()[-2000:]]
 
 
-def _result(ok: bool, *details: str) -> dict:
+def _result(ok: bool | None, *details: str) -> dict:
     return {"ok": ok, "details": list(details)}
 
 
@@ -176,20 +176,21 @@ async def build_csharp(files: dict[str, str]) -> dict[str, Any]:
 async def compare_behavior(
     legacy_files: dict[str, str], migrated_files: dict[str, str], harness: str, cases: str
 ) -> dict[str, Any]:
-    """Run one harness against legacy and migrated code and compare every output line."""
+    """Run one harness against legacy and migrated code and compare every line. ok is null if it cannot compare."""
     outputs = []
     for files, legacy in ((legacy_files, True), (migrated_files, False)):
         sources = files | {"Harness.cs": harness, "cases.json": cases}
         code, output = await _dotnet(sources, run=True, legacy=legacy)
-        if code == _BUILD_FAILED:
-            title = f"{'Legacy' if legacy else 'Migrated'} harness does not compile:"
-            return _result(False, title, *_compiler_errors(output))
         if code != 0:
-            return _result(False, output.strip()[-2000:])
+            ok = None if legacy else False  # a harness that fails on legacy code says nothing about the candidate
+            side = "legacy" if legacy else "migrated"
+            if code == _BUILD_FAILED:
+                return _result(ok, f"The harness does not compile with the {side} code:", *_compiler_errors(output))
+            return _result(ok, f"The harness failed with the {side} code: {output.strip()[-2000:]}")
         outputs.append(output.splitlines())
     legacy_lines, migrated_lines = outputs
     if not legacy_lines:
-        return _result(False, "The harness printed nothing, so there is nothing to compare.")
+        return _result(None, "The harness printed nothing, so there is nothing to compare.")
     if len(legacy_lines) != len(migrated_lines):
         return _result(False, f"Legacy printed {len(legacy_lines)} lines, migrated {len(migrated_lines)}.")
     differences = [

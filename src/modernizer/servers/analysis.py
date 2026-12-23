@@ -15,6 +15,7 @@ _TYPE_NODES = {
     "struct_declaration",
     "enum_declaration",
     "record_declaration",
+    "delegate_declaration",
 }
 
 CSHARP_RISKS = {
@@ -32,7 +33,7 @@ CSHARP_RISKS = {
 SQL_RISKS = {
     "identity": (r"\bIDENTITY\s*\(", "IDENTITY column"),
     "tsql-type": (r"\b(NVARCHAR|BIT|DATETIME)\b", "T-SQL data type"),
-    "result-set-procedure": (r"\bCREATE\s+PROC(EDURE)?\b", "Stored procedure returning rows"),
+    "result-set-procedure": (r"\bCREATE\s+(OR\s+ALTER\s+)?PROC(EDURE)?\b", "Stored procedure returning rows"),
     "top": (r"\bSELECT\s+TOP\b", "TOP row limit"),
     "date-functions": (r"\b(GETDATE|DATEADD|DATEDIFF)\b", "T-SQL date function"),
     "null-ordering": (r"\bORDER\s+BY\b", "ORDER BY that may depend on NULL ordering"),
@@ -76,12 +77,14 @@ def analyze_csharp(source: str) -> dict[str, Any]:
 @server.tool()
 def analyze_tsql(source: str) -> dict[str, Any]:
     """List the declared objects, referenced objects and migration risks of one T-SQL script."""
-    code = re.sub(r"--[^\n]*|/\*.*?\*/", " ", source, flags=re.DOTALL).replace("[", "").replace("]", "")
-    declares = re.findall(r"\bCREATE\s+(?:TABLE|VIEW|PROC(?:EDURE)?|FUNCTION)\s+([\w.]+)", code, re.IGNORECASE)
-    references = re.findall(r"\b(?:FROM|JOIN|INTO|UPDATE|REFERENCES|EXEC)\s+([\w.]+)", code, re.IGNORECASE)
+    code = re.sub(r"--[^\n]*|/\*.*?\*/", " ", source, flags=re.DOTALL)
+    name = r"((?:\[[^\]]+\]|\w+)(?:\.(?:\[[^\]]+\]|\w+))*)"  # dbo.Orders or [dbo].[Order Details]
+    create = r"\bCREATE\s+(?:OR\s+ALTER\s+)?(?:TABLE|VIEW|PROC(?:EDURE)?|FUNCTION)\s+"
+    declares = re.findall(create + name, code, re.IGNORECASE)
+    references = re.findall(r"\b(?:FROM|JOIN|INTO|UPDATE|REFERENCES|EXEC(?:UTE)?)\s+" + name, code, re.IGNORECASE)
 
     def bare(names: list[str]) -> set[str]:
-        return {name.split(".")[-1] for name in names}
+        return {re.findall(r"\[[^\]]+\]|\w+", name)[-1].strip("[]") for name in names}
 
     return {
         "declares": sorted(bare(declares)),

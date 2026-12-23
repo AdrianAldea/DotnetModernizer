@@ -8,16 +8,20 @@ class PlanError(ValueError):
 
 
 def build_plan(analyses: dict[str, dict], targets: dict[str, str]) -> list[dict]:
-    owners: dict[tuple[str, str], str] = {}
+    def key(kind: str, name: str) -> tuple[str, str]:
+        return kind, name.lower() if kind == "sql" else name  # C# names are case-sensitive
+
+    owners: dict[tuple[str, str], set[str]] = {}  # a partial class has several owners
     for unit_id, analysis in analyses.items():
         for name in analysis["declares"]:
-            owners[analysis["kind"], name.lower()] = unit_id
+            owners.setdefault(key(analysis["kind"], name), set()).add(unit_id)
 
     dependencies = {
         unit_id: {
             owner
             for name in analysis["references"]
-            if (owner := owners.get((analysis["kind"], name.lower()))) and owner != unit_id
+            for owner in owners.get(key(analysis["kind"], name), ())
+            if owner != unit_id
         }
         for unit_id, analysis in analyses.items()
     }

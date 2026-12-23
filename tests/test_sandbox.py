@@ -103,3 +103,9 @@ async def test_a_broken_sandbox_is_not_blamed_on_the_candidate(monkeypatch, name
             await sandbox.build_csharp({})
         else:
             await validate_sql([], "SELECT 1;", "SELECT 1;")
+
+
+async def test_a_harness_that_fails_on_legacy_code_is_not_blamed_on_the_candidate():
+    result = await compare_behavior({}, {}, "#if LEGACY\n#error broken\n#endif", "[]")
+    assert result["ok"] is None
+    assert "does not compile with the legacy code" in result["details"][0]
