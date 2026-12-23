@@ -1,0 +1,6 @@
+{
+  "name": "old-encoding",
+  "root_namespace": "OldEncoding",
+  "csharp_dir": "src",
+  "sql_dir": "sql"
+}

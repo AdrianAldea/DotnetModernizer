@@ -1,0 +1,23 @@
+namespace Payroll;
+
+public sealed class Employee
+{
+    public int EmployeeId { get; init; }
+    public required string FullName { get; init; }
+    public required string Site { get; init; }
+    public decimal HourlyRate { get; init; }
+}
+
+public sealed class TimeEntry
+{
+    public DateTime WorkDate { get; init; }
+    public int Minutes { get; init; }
+}
+
+public sealed class Timesheet
+{
+    public int EmployeeId { get; set; }
+    public decimal GrossPay { get; set; }
+    public string? ApprovedBy { get; set; }
+    public List<TimeEntry> Entries { get; } = [];
+}

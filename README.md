@@ -102,4 +102,6 @@ src/modernizer/policy.py     guardrails
 src/modernizer/servers/      MCP servers: analysis, sandbox
 knowledge/                   migration notes used for retrieval
 samples/legacy-orders/       legacy app, checks and recorded answers
+samples/legacy-payroll/      second app with other traps, for testing
+samples/edge-cases/          small projects with a problem the tool must handle
 ```

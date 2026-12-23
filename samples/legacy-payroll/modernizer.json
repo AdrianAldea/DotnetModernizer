@@ -1,0 +1,21 @@
+{
+  "name": "legacy-payroll",
+  "root_namespace": "Payroll",
+  "csharp_dir": "src",
+  "sql_dir": "sql",
+  "sql_targets": {
+    "schema.sql": "001_schema.sql",
+    "usp_GetDepartmentHours.sql": "010_get_department_hours.sql"
+  },
+  "behavior_checks": {
+    "PayCalculator.cs": {
+      "harness": "checks/PayHarness.cs",
+      "cases": "checks/pay-cases.json",
+      "legacy_files": ["Models.cs", "PayCalculator.cs"]
+    }
+  },
+  "sql_checks": {
+    "schema.sql": "checks/schema.sql",
+    "usp_GetDepartmentHours.sql": "checks/get_department_hours.sql"
+  }
+}

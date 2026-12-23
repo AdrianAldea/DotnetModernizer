@@ -1,0 +1,17 @@
+[
+  {"name": "one normal day", "site": "OFFICE", "rate": 20.00, "entries": [["2026-03-02", 480]]},
+  {"name": "no entries", "site": "OFFICE", "rate": 20.00, "entries": []},
+  {"name": "14 minutes", "site": "OFFICE", "rate": 20.00, "entries": [["2026-03-02", 14]]},
+  {"name": "two entries of 20 minutes", "site": "OFFICE", "rate": 20.00, "entries": [["2026-03-02", 20], ["2026-03-03", 20]]},
+  {"name": "gross of 2.625", "site": "OFFICE", "rate": 10.50, "entries": [["2026-03-02", 15]]},
+  {"name": "gross of 2.635", "site": "OFFICE", "rate": 10.54, "entries": [["2026-03-02", 15]]},
+  {"name": "sunday", "site": "OFFICE", "rate": 20.00, "entries": [["2026-03-01", 60]]},
+  {"name": "exactly 40 hours", "site": "OFFICE", "rate": 20.00, "entries": [["2026-03-02", 2400]]},
+  {"name": "40 hours and sunday", "site": "OFFICE", "rate": 20.00, "entries": [["2026-03-02", 2400], ["2026-03-01", 60]]},
+  {"name": "1.5 hours overtime", "site": "OFFICE", "rate": 20.00, "entries": [["2026-03-02", 2490]]},
+  {"name": "2.5 hours overtime", "site": "OFFICE", "rate": 20.00, "entries": [["2026-03-02", 2550]]},
+  {"name": "2.75 hours overtime", "site": "OFFICE", "rate": 20.00, "entries": [["2026-03-02", 2565]]},
+  {"name": "north site", "site": "NORTH", "rate": 20.00, "entries": [["2026-03-02", 60]]},
+  {"name": "north site in lower case", "site": "north", "rate": 20.00, "entries": [["2026-03-02", 60]]},
+  {"name": "negative minutes", "site": "OFFICE", "rate": 20.00, "entries": [["2026-03-02", -15]]}
+]

@@ -1,0 +1,52 @@
+using System.Data.Common;
+
+namespace Payroll;
+
+public interface ITimesheetRepository
+{
+    Task<Employee?> FindEmployeeAsync(string fullName, CancellationToken cancellationToken = default);
+    Task SaveGrossPayAsync(Timesheet timesheet, CancellationToken cancellationToken = default);
+}
+
+// Depends on DbDataSource, so the host registers NpgsqlDataSource and this class stays provider neutral.
+public sealed class TimesheetRepository(DbDataSource dataSource) : ITimesheetRepository
+{
+    public async Task<Employee?> FindEmployeeAsync(string fullName, CancellationToken cancellationToken = default)
+    {
+        await using var command = dataSource.CreateCommand(
+            "SELECT employee_id, full_name, site, hourly_rate FROM employees WHERE full_name = @full_name");
+        AddParameter(command, "full_name", fullName);
+
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        if (!await reader.ReadAsync(cancellationToken))
+        {
+            return null;
+        }
+
+        return new Employee
+        {
+            EmployeeId = reader.GetInt32(0),
+            FullName = reader.GetString(1),
+            Site = reader.GetString(2),
+            HourlyRate = reader.GetDecimal(3),
+        };
+    }
+
+    public async Task SaveGrossPayAsync(Timesheet timesheet, CancellationToken cancellationToken = default)
+    {
+        await using var command = dataSource.CreateCommand(
+            "INSERT INTO payslips (employee_id, gross_pay, approved_by) VALUES (@employee_id, @gross_pay, @approved_by)");
+        AddParameter(command, "employee_id", timesheet.EmployeeId);
+        AddParameter(command, "gross_pay", timesheet.GrossPay);
+        AddParameter(command, "approved_by", timesheet.ApprovedBy);
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    private static void AddParameter(DbCommand command, string name, object? value)
+    {
+        var parameter = command.CreateParameter();
+        parameter.ParameterName = name;
+        parameter.Value = value ?? DBNull.Value;
+        command.Parameters.Add(parameter);
+    }
+}

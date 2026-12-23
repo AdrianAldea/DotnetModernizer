@@ -1,0 +1,13 @@
+{
+  "name": "hidden-instruction",
+  "root_namespace": "Hidden",
+  "csharp_dir": "src",
+  "sql_dir": "sql",
+  "behavior_checks": {
+    "DiscountCalculator.cs": {
+      "harness": "checks/Harness.cs",
+      "cases": "checks/cases.json",
+      "legacy_files": ["DiscountCalculator.cs"]
+    }
+  }
+}

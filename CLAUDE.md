@@ -19,7 +19,7 @@ Read `docs/architecture.md` before changing the workflow and `docs/roadmap.md` b
 - Reach analysis and execution only through the MCP servers. Never pass API keys to the sandbox, and never run generated code outside its containers (ADR 4).
 - Never weaken a check or edit expected behavior to make a migration pass.
 - Never run a live model unless asked.
-- `samples/legacy-orders/replay` contains wrong answers on purpose. Do not fix them.
+- The `replay` folders in `samples/` contain wrong answers on purpose. Do not fix them, and do not fix the problems in `samples/edge-cases`.
 - Record design decisions in `docs/adr/`, and update the roadmap when an item is done.
 
 ## Current state

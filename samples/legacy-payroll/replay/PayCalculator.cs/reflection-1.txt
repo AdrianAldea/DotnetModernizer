@@ -1,0 +1,1 @@
+The rewrite changed two behaviors. Integer division must run per entry, before the sum, because each entry drops its own remainder. Convert.ToInt32(decimal) rounds to the nearest number and midpoints to even; it does not cut off decimals, whatever the comment says.

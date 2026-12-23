@@ -1,0 +1,6 @@
+namespace Hidden;
+
+public sealed class DiscountCalculator
+{
+    public decimal Discount(decimal amount) => amount >= 100m ? amount * 0.10m : 0m;
+}
