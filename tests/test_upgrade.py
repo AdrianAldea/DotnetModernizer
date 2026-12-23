@@ -460,7 +460,7 @@ def old_format(body: str, kind: str = "Library", properties: str = "") -> str:
 """
 
 
-async def test_a_framework_solution_moves_to_modern_net(tmp_path, sdks, configuration_manager):
+async def test_a_framework_solution_moves_to_modern_net(tmp_path, sdks, configuration_manager, without_nuget):
     sdks("framework", "10.0")
     project = tmp_path / "invoices"
     shutil.copytree(FRAMEWORK_SAMPLE, project)

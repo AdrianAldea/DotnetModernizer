@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 from modernizer.tools import Toolbox
+from modernizer.upgrade import nuget
 
 IMAGE = os.environ.get("SANDBOX_IMAGE", "mcr.microsoft.com/dotnet/sdk:10.0")
 
@@ -98,6 +99,12 @@ def pack(folder: Path, name: str, version: str, files: dict[str, bytes | str]) -
 
 
 LOCAL_FEED = '<configuration><packageSources><clear /><add key="local" value="feed" /></packageSources></configuration>'
+
+
+@pytest.fixture
+def without_nuget(monkeypatch):
+    """The newest version on nuget.org changes and is not in the feed of the test, so the lookup must not find it."""
+    monkeypatch.setattr(nuget, "_URL", "http://127.0.0.1:9/{id}")
 
 
 @pytest.fixture(scope="session")
