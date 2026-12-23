@@ -33,7 +33,7 @@ The report never says just "passed". It states the evidence.
 | `behavior` | Legacy and migrated code gave identical output on the recorded cases |
 | `executed` | The SQL ran on PostgreSQL and passed its assertions |
 | `compiled` | It compiles. Behavior was not tested |
-| `not executed` | No check could run, so the unit is marked `needs_review` |
+| `not executed` | No check could run, so the unit is marked `needs_review`. This includes SQL whose dependency failed to run |
 
 ## Pattern map
 
@@ -42,7 +42,7 @@ The report never says just "passed". It states the evidence.
 | Plan-and-execute | `planner.py`, `dispatch` | Files must be migrated in dependency order |
 | Orchestrator-workers | `dispatch` and the `migrate` subgraph | Independent files can run at the same time |
 | Parallel fan-out | `Send("analyze", ...)` | Analysis of one file does not need the others |
-| Evaluator-optimizer | `generate` and `verify` | A compiler and a database judge better than a second model |
+| Evaluator-optimizer | `generate` and `verify`, `checks.py` | A compiler and a database judge better than a second model |
 | Reflection | `reflect` | A raw error often hides the root cause |
 | RAG | `knowledge.py`, `knowledge/` | Models forget migration traps such as `NULL` ordering |
 | Long-term memory | `lessons.jsonl`; recorded runs use their own file | A verified fix should help the next file |
@@ -63,6 +63,7 @@ The report never says just "passed". It states the evidence.
 ## Known limits
 
 - Dependencies are matched by name, not by real symbol resolution. A property that shares a type's name creates an extra dependency, and possibly a false cycle.
+- Units run in waves. The next wave starts when every unit of the current one is done, so one slow unit delays the rest.
 - One file maps to one file. The tool does not split or merge files, and file names must be unique.
 - Only top-level `*.cs` and `*.sql` files are read. `.csproj`, `web.config`, Razor and WebForms are not handled.
 - Candidates can use only the base class library, because the sandbox cannot download NuGet packages.

@@ -11,10 +11,10 @@ from typing import Annotated, Literal, TypedDict
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, Send, interrupt
 
+from .checks import check
 from .knowledge import KnowledgeBase
 from .models import Generator
 from .planner import build_plan, ready_units, upstream
-from .policy import violations
 from .project import Project
 from .tools import Toolbox
 
@@ -69,43 +69,9 @@ def build_unit_graph(
         )
         return {"code": candidate.code, "notes_for_review": candidate.notes}
 
-    async def check(state: UnitState) -> tuple[bool | None, str, list[str]]:
-        """Return (ok, level, details). ok is None when the check could not run."""
-        unit, code = state["unit"], state["code"]
-        if problems := violations(unit["kind"], code):
-            return False, "policy", problems
-        dependencies = list(state["dependencies"].values())
-
-        if unit["kind"] == "sql":
-            if unit["id"] not in project.sql_checks:
-                return None, "not executed", ["No SQL check is configured"]
-            result = await tools.call(
-                "sandbox",
-                "validate_sql",
-                setup=[item["code"] for item in dependencies],
-                candidate=code,
-                checks=project.read(project.sql_checks[unit["id"]]),
-            )
-            return result["ok"], "executed", result["details"]
-
-        files = {item["target"]: item["code"] for item in dependencies} | {unit["target"]: code}
-        result = await tools.call("sandbox", "build_csharp", files=files)
-        behavior = project.behavior_checks.get(unit["id"])
-        if not result["ok"] or behavior is None:
-            return result["ok"], "compiled", result["details"]
-        result = await tools.call(
-            "sandbox",
-            "compare_behavior",
-            legacy_files={name: project.read(f"{project.csharp_dir}/{name}") for name in behavior.legacy_files},
-            migrated_files=files,
-            harness=project.read(behavior.harness),
-            cases=project.read(behavior.cases),
-        )
-        return result["ok"], "behavior" if result["ok"] is not None else "compiled", result["details"]
-
     async def verify(state: UnitState) -> Command[Literal["reflect", "__end__"]]:
-        ok, level, details = await check(state)
         unit, attempt, history = state["unit"], state["attempt"], state.get("history", [])
+        ok, level, details = await check(project, tools, unit, state["code"], list(state["dependencies"].values()))
         failure = "\n".join(details)
         if ok is False and attempt < max_attempts:
             return Command(update={"failure": failure}, goto="reflect")

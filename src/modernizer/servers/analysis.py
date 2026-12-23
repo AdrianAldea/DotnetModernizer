@@ -41,9 +41,11 @@ SQL_RISKS = {
 
 
 def _walk(node: Node):
-    yield node
-    for child in node.children:
-        yield from _walk(child)
+    stack = [node]  # not recursive: a long string concatenation nests thousands of levels deep
+    while stack:
+        current = stack.pop()
+        yield current
+        stack.extend(current.children)
 
 
 def _risks(source: str, rules: dict[str, tuple[str, str]]) -> list[dict]:

@@ -25,34 +25,40 @@ def _tokens(text: str) -> list[str]:
 class KnowledgeBase:
     def __init__(self, notes_dir: Path, lessons_file: Path) -> None:
         self._lessons_file = lessons_file
-        self._notes = [Note(path.stem, path.read_text("utf-8")) for path in sorted(notes_dir.glob("*.md"))]
+        self._documents: dict[Note, Counter[str]] = {}  # word counts per note, so a search does not split them again
+        for path in sorted(notes_dir.glob("*.md")):
+            self._add(Note(path.stem, path.read_text("utf-8")))
         if lessons_file.exists():
             for line in lessons_file.read_text("utf-8").splitlines():
                 lesson = json.loads(line)
-                self._notes.append(Note(f"lesson:{lesson['unit']}", lesson["text"]))
+                self._add(Note(f"lesson:{lesson['unit']}", lesson["text"]))
+
+    def _add(self, note: Note) -> None:
+        self._documents[note] = Counter(_tokens(note.text))
 
     def search(self, query: str, limit: int = 3) -> list[Note]:
-        documents = [Counter(_tokens(note.text)) for note in self._notes]
-        if not documents:
+        if not self._documents:
             return []
-        average = sum(sum(document.values()) for document in documents) / len(documents)
+        notes, documents = list(self._documents), list(self._documents.values())
+        sizes = [document.total() for document in documents]
+        average = sum(sizes) / len(sizes)
         scores = [0.0] * len(documents)
         for term in set(_tokens(query)):
             containing = sum(term in document for document in documents)
             weight = math.log(1 + (len(documents) - containing + 0.5) / (containing + 0.5))
             for index, document in enumerate(documents):
                 frequency = document[term]
-                length = 0.25 + 0.75 * sum(document.values()) / average
+                length = 0.25 + 0.75 * sizes[index] / average
                 scores[index] += weight * frequency * 2.5 / (frequency + 1.5 * length)
         ranked = sorted(range(len(documents)), key=lambda index: scores[index], reverse=True)
-        return [self._notes[index] for index in ranked[:limit] if scores[index] > 0]
+        return [notes[index] for index in ranked[:limit] if scores[index] > 0]
 
     def remember(self, unit: str, text: str) -> None:
         """Store a lesson. Callers do this only after the fix it describes was verified."""
         note = Note(f"lesson:{unit}", text)
-        if note in self._notes:
+        if note in self._documents:
             return
-        self._notes.append(note)
+        self._add(note)
         self._lessons_file.parent.mkdir(parents=True, exist_ok=True)
         with self._lessons_file.open("a", encoding="utf-8") as file:
             file.write(json.dumps({"unit": unit, "text": text}) + "\n")

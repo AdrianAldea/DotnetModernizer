@@ -7,6 +7,7 @@ host files, root or capabilities, and removes it afterwards: see docs/adr/0004-c
 import asyncio
 import contextlib
 import io
+import json
 import re
 import tarfile
 import uuid
@@ -23,10 +24,13 @@ _DOTNET_USER = 1654  # the "app" user of the .NET images
 _POSTGRES_USER = 999  # the "postgres" user of the PostgreSQL image
 _TIMEOUT = 300  # for a whole container; the scripts below set shorter limits per step
 _OUTPUT_LIMIT = 1_000_000
+_slots = asyncio.Semaphore(4)  # containers at the same time, so at most 8 GB of memory
+_legacy_outputs: dict[str, str] = {}  # by input, so retries do not run the same legacy code again
 
 # Exit codes of the scripts. Any other code means that the sandbox itself failed, not the candidate.
 _BUILD_FAILED = 100
 _RUN_FAILED = 101
+_SETUP_FAILED = 102
 _KILLED = 137
 
 _LIMITS = (
@@ -54,8 +58,8 @@ pg_ctl -D /tmp/data -o "-c listen_addresses='' -k /tmp -c fsync=off" -l /tmp/ser
 psql -X -q -U postgres -c "CREATE ROLE candidate LOGIN" -c "CREATE DATABASE candidate OWNER candidate"
 key=$(tr -d - < /proc/sys/kernel/random/uuid)
 for file in *.sql; do
-    timeout -s KILL 30 psql -X -q -1 -v ON_ERROR_STOP=1 -U candidate -c "\\restrict $key" -f "$file" \\
-        || exit {_RUN_FAILED}
+    timeout -s KILL 30 psql -X -q -1 -v ON_ERROR_STOP=1 -U candidate -c "\\restrict $key" -f "$file" && continue
+    case $file in *_setup.sql) exit {_SETUP_FAILED};; *) exit {_RUN_FAILED};; esac
 done
 """
 _PROJECT = """<Project Sdk="Microsoft.NET.Sdk">
@@ -86,6 +90,11 @@ def _archive(files: dict[str, str]) -> bytes:
 
 
 async def _container(image: str, user: int, script: str, files: dict[str, str]) -> tuple[int, str]:
+    async with _slots:
+        return await _run_container(image, user, script, files)
+
+
+async def _run_container(image: str, user: int, script: str, files: dict[str, str]) -> tuple[int, str]:
     """Run a bash script next to `files` in a new container and return (exit code, output).
 
     The files travel over stdin, so nothing from the host is mounted. The script's stdout and stderr both
@@ -133,7 +142,7 @@ async def _container(image: str, user: int, script: str, files: dict[str, str]) 
             await remove.wait()
 
     text = output.decode(errors="replace")
-    if code not in (0, _BUILD_FAILED, _RUN_FAILED, _KILLED):
+    if code not in (0, _BUILD_FAILED, _RUN_FAILED, _SETUP_FAILED, _KILLED):
         hint = ""
         if "No such image" in docker_error:
             hint = f" Run: docker pull {image}"
@@ -154,6 +163,16 @@ async def _dotnet(files: dict[str, str], *, run: bool, legacy: bool) -> tuple[in
     )
     script = _BUILD + _RUN if run else _BUILD
     return await _container(DOTNET_IMAGE, _DOTNET_USER, script, files | {"Candidate.csproj": project})
+
+
+async def _run_legacy(files: dict[str, str]) -> tuple[int, str]:
+    key = json.dumps(files, sort_keys=True)
+    if key in _legacy_outputs:
+        return 0, _legacy_outputs[key]
+    code, output = await _dotnet(files, run=True, legacy=True)
+    if code == 0:  # a failure may be temporary, so it is not kept
+        _legacy_outputs[key] = output
+    return code, output
 
 
 def _compiler_errors(output: str) -> list[str]:
@@ -177,10 +196,12 @@ async def compare_behavior(
     legacy_files: dict[str, str], migrated_files: dict[str, str], harness: str, cases: str
 ) -> dict[str, Any]:
     """Run one harness against legacy and migrated code and compare every line. ok is null if it cannot compare."""
+    inputs = {"Harness.cs": harness, "cases.json": cases}
+    runs = await asyncio.gather(
+        _run_legacy(legacy_files | inputs), _dotnet(migrated_files | inputs, run=True, legacy=False)
+    )
     outputs = []
-    for files, legacy in ((legacy_files, True), (migrated_files, False)):
-        sources = files | {"Harness.cs": harness, "cases.json": cases}
-        code, output = await _dotnet(sources, run=True, legacy=legacy)
+    for (code, output), legacy in zip(runs, (True, False), strict=True):
         if code != 0:
             ok = None if legacy else False  # a harness that fails on legacy code says nothing about the candidate
             side = "legacy" if legacy else "migrated"
@@ -201,12 +222,15 @@ async def compare_behavior(
 
 @server.tool()
 async def validate_sql(setup: list[str], candidate: str, checks: str) -> dict[str, Any]:
-    """Apply SQL to a throwaway PostgreSQL database, then run assertions on it."""
+    """Apply SQL to a throwaway PostgreSQL database, then run assertions on it. ok is null if the setup fails."""
     steps = [("setup", sql) for sql in setup] + [("candidate", candidate), ("check", checks)]
     files = {f"{index:03}_{stage}.sql": sql for index, (stage, sql) in enumerate(steps)}
     code, output = await _container(POSTGRES_IMAGE, _POSTGRES_USER, _SQL, files)
+    output = re.sub(r"\b\d{3}_(setup|candidate|check)\.sql", r"\1", output).strip()[-2000:]
+    if code == _SETUP_FAILED:  # says nothing about the candidate, which did not run
+        return _result(None, "The SQL of a dependency failed, so this file was not executed:", output)
     if code != 0:
-        return _result(False, re.sub(r"\b\d{3}_(setup|candidate|check)\.sql", r"\1", output).strip()[-2000:])
+        return _result(False, output)
     return _result(True, "Applied to PostgreSQL and all assertions passed")
 
 

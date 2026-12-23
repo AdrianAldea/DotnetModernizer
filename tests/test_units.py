@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 
+from modernizer.checks import check
 from modernizer.knowledge import KnowledgeBase
 from modernizer.models import Candidate, LiveGenerator, Reflection
 from modernizer.planner import PlanError, build_plan, ready_units, upstream
@@ -193,3 +194,47 @@ def test_report_does_not_claim_success_for_a_failed_unit(tmp_path):
     write_report("x", "live", [unit], {"A.cs": result | {"status": "escalated"}}, tmp_path)
     assert "Same output as the legacy code" not in (tmp_path / "report.md").read_text()
     assert not (tmp_path / "src/A.cs").exists(), "a file from an earlier run must not look current"
+
+
+def test_csharp_analysis_survives_a_very_long_concatenation():
+    concatenation = " + ".join(['"x"'] * 5000)
+    assert analyze_csharp(f"class A {{ string s = {concatenation}; }}")["declares"] == ["A"]
+
+
+@pytest.mark.parametrize(
+    ("targets", "message"),
+    [
+        ({"a.sql": "b.sql"}, "same target"),
+        ({"a.sql": "B.SQL"}, "same target"),  # one file on Windows
+        ({"a.sql": "../a.sql"}, "plain file name"),
+        ({"a.sql": ""}, "plain file name"),
+    ],
+)
+def test_project_rejects_unusable_targets(tmp_path, targets, message):
+    make_project(tmp_path)
+    (tmp_path / "sql/b.sql").write_text("SELECT 2")
+    settings = json.loads((tmp_path / "modernizer.json").read_text())
+    (tmp_path / "modernizer.json").write_text(json.dumps(settings | {"sql_targets": targets}))
+    with pytest.raises(ProjectError, match=message):
+        Project.load(tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("built", "compared", "expected"),
+    [
+        (False, False, (False, "compiled", ["build"])),  # a compile error is not a behavior difference
+        (False, True, (False, "compiled", ["build"])),
+        (True, False, (False, "behavior", ["compare"])),
+        (True, None, (None, "compiled", ["compare"])),
+        (True, True, (True, "behavior", ["compare"])),
+    ],
+)
+async def test_the_verdict_names_the_evidence(built, compared, expected):
+    class Tools:
+        async def call(self, server, tool, **arguments):
+            if tool == "build_csharp":
+                return {"ok": built, "details": ["build"]}
+            return {"ok": compared, "details": ["compare"]}
+
+    unit = {"id": "PricingCalculator.cs", "kind": "csharp", "target": "PricingCalculator.cs"}
+    assert await check(Project.load(SAMPLE), Tools(), unit, "class A;", []) == expected

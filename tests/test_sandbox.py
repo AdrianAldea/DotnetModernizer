@@ -109,3 +109,26 @@ async def test_a_harness_that_fails_on_legacy_code_is_not_blamed_on_the_candidat
     result = await compare_behavior({}, {}, "#if LEGACY\n#error broken\n#endif", "[]")
     assert result["ok"] is None
     assert "does not compile with the legacy code" in result["details"][0]
+
+
+async def test_a_failing_dependency_is_not_blamed_on_the_candidate():
+    result = await validate_sql(["CREATE TABLE broken (;"], "SELECT 1;", "SELECT 1;")
+    assert result["ok"] is None
+    assert "psql:setup:1: ERROR" in result["details"][1]
+
+
+async def test_retries_do_not_run_the_legacy_code_again(monkeypatch):
+    legacy_runs, dotnet = [], sandbox._dotnet
+
+    async def counted(files, *, run, legacy):
+        legacy_runs.append(legacy)
+        return await dotnet(files, run=run, legacy=legacy)
+
+    monkeypatch.setattr(sandbox, "_dotnet", counted)
+    monkeypatch.setattr(sandbox, "_legacy_outputs", {})
+    harness = "System.Console.WriteLine(Answer.Value);"
+    legacy = {"Answer.cs": "public static class Answer { public const int Value = 42; }"}
+    wrong = {"Answer.cs": legacy["Answer.cs"].replace("42", "41")}
+    assert (await compare_behavior(legacy, wrong, harness, "[]"))["details"] == ["legacy: 42 | migrated: 41"]
+    assert (await compare_behavior(legacy, legacy, harness, "[]"))["ok"] is True
+    assert sorted(legacy_runs) == [False, False, True]
