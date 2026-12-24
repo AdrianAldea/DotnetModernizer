@@ -1,13 +1,11 @@
 import { type ReactNode, useState } from "react";
 import type { Finding, HistoryEntry, Problem, Step, UpgradeRun } from "./api";
 import { Diff } from "./Diff";
-import { RUN_STATUS } from "./StartView";
+import { Decision, RunPage, Stopped, type RunActions } from "./RunPage";
 import { count } from "./text";
 
-interface Props {
+interface Props extends RunActions {
   run: UpgradeRun;
-  onDecide: (approved: boolean) => void;
-  onContinue: () => void;
 }
 
 // 0 is .NET Framework, 1.0 to 3.1 are .NET Core, and later versions are whole numbers.
@@ -39,36 +37,20 @@ function Summary({ run, onDecide, onContinue }: Props) {
   switch (run.status) {
     case "waiting":
       return (
-        <div className="decision">
-          <p>
-            <strong>
-              {plan?.findings.length
-                ? `${count(plan.findings.length, "place")} in your code can behave differently on ${version(run.target)}.`
-                : `No code was found that is known to behave differently on ${version(run.target)}.`}
-            </strong>{" "}
-            Project files are updated first, then the old and the new version run side by side.
-          </p>
-          <button className="primary" onClick={() => onDecide(true)}>
-            Approve and upgrade
-          </button>
-          <button onClick={() => onDecide(false)}>Reject plan</button>
-        </div>
+        <Decision approve="Approve and upgrade" onDecide={onDecide}>
+          <strong>
+            {plan?.findings.length
+              ? `${count(plan.findings.length, "place")} in your code can behave differently on ${version(run.target)}.`
+              : `No code was found that is known to behave differently on ${version(run.target)}.`}
+          </strong>{" "}
+          Project files are updated first, then the old and the new version run side by side.
+        </Decision>
       );
     case "running":
       return <p role="status">{run.step ? activity(run.step.step, run.step.attempt, run) : "Starting…"}</p>;
     case "failed":
     case "paused":
-      return (
-        <div className="decision">
-          <p>
-            <strong className="multiline">{run.error || "This run stopped before it was finished."}</strong> Completed
-            work is saved.
-          </p>
-          <button className="primary" onClick={onContinue}>
-            Continue run
-          </button>
-        </div>
-      );
+      return <Stopped error={run.error} onContinue={onContinue} />;
     case "rejected":
       return <p>You rejected this plan. Nothing was changed.</p>;
     case "finished":
@@ -80,7 +62,7 @@ function Summary({ run, onDecide, onContinue }: Props) {
           {run.baseline_note && <p>{run.baseline_note}</p>}
           {run.outcome !== "baseline_failed" && (
             <p>
-              To use it, run <code>git apply {run.out}/upgrade.patch</code> on a new branch.
+              To use it, run <code>git apply "{run.out}/upgrade.patch"</code> on a new branch.
             </p>
           )}
         </div>
@@ -183,20 +165,18 @@ function OverviewPage({ run }: { run: UpgradeRun }) {
         </Section>
       )}
       <Attempts history={run.history} />
-      {isFinished ? (
-        run.remaining.length > 0 && (
-          <Section title="Check these places yourself">
-            <p>They can still behave differently in cases that your tests and checks do not cover.</p>
-            <Findings items={run.remaining} />
-          </Section>
-        )
-      ) : (
-        plan.findings.length > 0 && (
-          <Section title={`Code that can behave differently on ${version(run.target)}`}>
-            <Findings items={plan.findings} />
-          </Section>
-        )
-      )}
+      {isFinished
+        ? run.remaining.length > 0 && (
+            <Section title="Check these places yourself">
+              <p>They can still behave differently in cases that your tests and checks do not cover.</p>
+              <Findings items={run.remaining} />
+            </Section>
+          )
+        : plan.findings.length > 0 && (
+            <Section title={`Code that can behave differently on ${version(run.target)}`}>
+              <Findings items={plan.findings} />
+            </Section>
+          )}
       <Section title="Compared before and after">
         {plan.tests.length + plan.programs.length === 0 ? (
           <p>Nothing. Without tests or checks, changed behavior goes unnoticed. Add checks to upgrade.json.</p>
@@ -260,20 +240,10 @@ export function UpgradeView(props: Props) {
     { title: "Changed by AI", files: run.files.filter((candidate) => candidate.by_ai) },
   ];
 
+  const plan = run.assessment;
+  const title = plan ? `${run.project}: ${version(plan.source)} to ${version(run.target)}` : run.project;
   return (
-    <div className="run">
-      <header>
-        <a href="#">All projects</a>
-        <h1>
-          {run.project}
-          {run.assessment && `: ${version(run.assessment.source)} to ${version(run.target)}`}
-        </h1>
-        <span className="quiet">{RUN_STATUS[run.status]}</span>
-      </header>
-      <section className="summary">
-        <Summary {...props} />
-        {run.warning && <p className="notice">{run.warning}</p>}
-      </section>
+    <RunPage run={run} title={title} summary={<Summary {...props} />}>
       {run.assessment && (
         <div className="workspace">
           <nav aria-label="Changed files">
@@ -312,6 +282,6 @@ export function UpgradeView(props: Props) {
           )}
         </div>
       )}
-    </div>
+    </RunPage>
   );
 }

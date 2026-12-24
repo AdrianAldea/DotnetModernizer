@@ -13,7 +13,7 @@ Read `docs/architecture.md` before changing the workflow and `docs/roadmap.md` b
 - `uv run modernizer upgrade samples/net6-warehouse`: upgrade demo, no API key needed. Pull the 6.0 image first
 - `docker build --tag modernizer-framework docker/framework`, then `uv run modernizer upgrade samples/net48-invoices`: demo for .NET Framework
 - `uv run modernizer run samples/legacy-orders`: rewrite demo, no API key needed
-- `uv run modernizer serve samples/net6-warehouse samples/legacy-orders`: web app. Build it first with `npm ci && npm run build` in `web/`
+- `uv run modernizer serve samples/net6-warehouse samples/legacy-orders`: web app. Projects can also be loaded in the page, below the home folder or `--root`. Build it first with `npm ci && npm run build` in `web/`
 - `uv run pytest tests/test_units.py tests/test_upgrade_units.py tests/test_legacy.py`: fast tests
 - `uv run pytest`: all tests, about 35 minutes on two cores. They skip without Docker or the database, so check the skip count
 - `uv run modernizer eval`: checks the benchmark, several minutes. Run it after changing a case, a check or the sandbox

@@ -169,6 +169,7 @@ def _request_bytes(request: dict) -> bytes:
     return "\r\n".join([*head, "", ""]).encode() + data
 
 
+_SOURCE_FAILED = "NU1301"
 _DIAGNOSTIC = re.compile(
     r"^\s*(?P<file>[^\s:][^:\n]*?)(?:\((?P<line>\d+),\d+(?:,\d+,\d+)?\))?\s*:\s*(?P<severity>error|warning)"
     r"\s*(?P<code>[A-Za-z]+\d+)?\s*:\s*(?P<message>.*?)(?:\s+\[(?P<project>[^\]]+)\])?\s*$",
@@ -206,6 +207,11 @@ def parse_diagnostics(output: str) -> list[dict]:
         elif not any(_repeats(entry, item) for item in found):
             found.append(entry)
     return found
+
+
+def unreachable_source(diagnostics: list[dict]) -> str:
+    """The message of NuGet if a package source did not answer. No change to the code can fix that."""
+    return next((item["message"] for item in diagnostics if item["code"] == _SOURCE_FAILED), "")
 
 
 def parse_trx(text: str) -> dict[str, dict]:
@@ -334,6 +340,11 @@ async def run_solution(
             shell="bash", network=True, volume=f"{volume}:/packages", **_LIMITS,
         )  # fmt: skip
         result = _summary(_collect(output, programs), 0)
+        if reason := unreachable_source(result["diagnostics"]):
+            raise SandboxError(
+                f"NuGet packages could not be downloaded, so nothing was built. {reason} "
+                "Check the connection and the package sources, then continue the run."
+            )
         if not result["built"] and not keep_going:
             return result | {"stage": "restore"}
 

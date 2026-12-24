@@ -32,6 +32,14 @@ class Edits:
             self.manual.append(entry)
 
 
+def is_project(path: str) -> bool:
+    return PurePosixPath(path).suffix.lower() in PROJECT_SUFFIXES
+
+
+def is_msbuild(path: str) -> bool:
+    return PurePosixPath(path).suffix.lower() in MSBUILD_SUFFIXES
+
+
 def is_relevant(path: str) -> bool:
     name = PurePosixPath(path)
     is_named = "dockerfile" in name.name.lower() or name.name in (".editorconfig", ".globalconfig")
@@ -42,7 +50,7 @@ def source_versions(files: dict[str, str]) -> dict[str, list[float]]:
     """The modern .NET versions that each project or props file targets."""
     found = {}
     for path, text in files.items():
-        if PurePosixPath(path).suffix.lower() in MSBUILD_SUFFIXES:
+        if is_msbuild(path):
             elements = re.findall(r"<TargetFrameworks?\b[^>]*>(.*?)</TargetFrameworks?>", text, re.DOTALL)
             versions = {version_of(match) for element in elements for match in MONIKER.finditer(element)}
             if versions:
@@ -54,7 +62,7 @@ def outside_references(files: dict[str, str]) -> list[str]:
     """Projects that refer to another project outside the chosen folder, which cannot be built alone."""
     found = []
     for path, text in files.items():
-        if PurePosixPath(path).suffix.lower() in PROJECT_SUFFIXES:
+        if is_project(path):
             for reference in re.findall(r'<ProjectReference\b[^>]*\bInclude\s*=\s*"([^"$]+)"', text):
                 target = posixpath.normpath(posixpath.join(posixpath.dirname(path), reference.replace("\\", "/")))
                 if target.startswith("../"):
@@ -339,7 +347,7 @@ class Package:
 def packages(files: dict[str, str]) -> list[Package]:
     found = []
     for path, text in files.items():
-        if PurePosixPath(path).suffix.lower() not in MSBUILD_SUFFIXES:
+        if not is_msbuild(path):
             continue
         for match in _PACKAGE.finditer(text):
             name = re.search(r'\b(?:Include|Update)\s*=\s*"([^"]+)"', match["attributes"])
@@ -357,7 +365,7 @@ def packages(files: dict[str, str]) -> list[Package]:
 def follows_framework(package: Package, target: int) -> bool:
     leading = re.match(r"\[?(\d+)\.", package.version)
     is_aligned = package.id.startswith(_ALIGNED) and not package.id.startswith(_NOT_ALIGNED)
-    if not leading or not is_aligned or package.id.lower() in _PART_OF_ASPNETCORE and int(leading[1]) < 3:
+    if not leading or not is_aligned or (package.id.lower() in _PART_OF_ASPNETCORE and int(leading[1]) < 3):
         return False
     return 1 <= int(leading[1]) < target
 

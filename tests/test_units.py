@@ -429,3 +429,33 @@ def test_an_unreachable_ollama_is_reported_before_anything_runs(command, tmp_pat
 )
 def test_connection_string_passwords_are_redacted(source, expected):
     assert redact(source) == expected
+
+
+@pytest.mark.parametrize(
+    ("arguments", "reason"),
+    [
+        (["resume", "nothing"], "unknown run"),
+        (["upgrade", "no-such-folder"], "is not a folder"),
+        (["upgrade", ".", "--to", "7"], "Choose one of"),
+        (["run", ".", "--max-attempts", "0"], "at least 1"),
+        (["serve", "--model", "ollama:x", "--sandbox", "local"], "--allow-unsafe-execution"),
+        (["eval", "--repeats", "0"], "at least 1"),
+        (["eval", "--max-attempts", "1"], "2 or more"),
+    ],
+)
+def test_wrong_arguments_are_explained(tmp_path, monkeypatch, capsys, arguments, reason):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("sys.argv", ["modernizer", *arguments])
+    with pytest.raises(SystemExit) as stopped:
+        cli.main()
+    assert stopped.value.code == 2
+    assert reason in capsys.readouterr().err
+
+
+def test_the_commands_for_the_patch_work_with_spaces(tmp_path, capsys):
+    settings = Settings(project=tmp_path / "My Shop", out=tmp_path / "out 1")
+    run = {"evidence": "", "baseline_note": "", "problems": [], "outcome": "upgraded"}
+    cli._print_upgrade_result(run, settings, settings.out / "report.md")
+    printed = capsys.readouterr().out
+    assert f'cd "{settings.project}"\n' in printed
+    assert f'git apply "{settings.out / "upgrade.patch"}"' in printed and "&&" not in printed

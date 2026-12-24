@@ -78,6 +78,57 @@ async def analyze_projects(projects: dict[str, Project], tools: Toolbox) -> dict
     return {key: {name: found[key][name] | source for name, source in files.items()} for key, files in sources.items()}
 
 
+async def _check(state: UnitState, project: Project, tools: Toolbox) -> tuple[dict, str]:
+    """Return (result, level). `ok` is None when the check could not run."""
+    unit, code = state["unit"], state["code"]
+    if state["unusable"]:
+        return {"ok": False, "details": [state["unusable"]]}, "answer"
+    if problems := violations(unit["kind"], code):
+        return {"ok": False, "details": problems}, "policy"
+    dependencies = list(state["dependencies"].values())
+    if unit["kind"] == "sql":
+        return await _check_sql(unit, code, dependencies, project, tools)
+    return await _check_csharp(unit, code, dependencies, project, tools)
+
+
+async def _check_sql(
+    unit: dict, code: str, dependencies: list[dict], project: Project, tools: Toolbox
+) -> tuple[dict, str]:
+    sources = unit["sources"]
+    setup = [item["code"] for item in dependencies]
+    setup += [project.read(project.sql_setup[name]) for name in sources if name in project.sql_setup]
+    checks = [project.read(project.sql_checks[name]) for name in sources if name in project.sql_checks]
+    result = await tools.call("sandbox", "validate_sql", setup=setup, candidate=code, checks="\n".join(checks))
+    if result["ok"] is None or result.get("stage") == "setup":  # broken setup is not the candidate's fault
+        return result | {"ok": None}, "not executed"
+    return result, "executed" if checks else "applied"
+
+
+async def _check_csharp(
+    unit: dict, code: str, dependencies: list[dict], project: Project, tools: Toolbox
+) -> tuple[dict, str]:
+    files = {item["target"]: item["code"] for item in dependencies} | {unit["target"]: code}
+    checked = [name for name in unit["sources"] if name in project.behavior_checks]
+    if not checked:
+        return await tools.call("sandbox", "build_csharp", files=files), "compiled"
+    expected, details = {}, []
+    for name in checked:
+        behavior = project.behavior_checks[name]
+        result = await tools.call(
+            "sandbox",
+            "compare_behavior",
+            legacy_files={file: project.read(f"{project.csharp_dir}/{file}") for file in behavior.legacy_files},
+            migrated_files=files,
+            harness=project.harness(behavior),
+            cases=project.read(behavior.cases),
+        )
+        if not result["ok"]:
+            return result, "behavior" if result["compiled"] else "compiled"
+        expected[name] = result["expected"]
+        details += result["details"]
+    return {"ok": True, "details": details, "expected": expected}, "behavior"
+
+
 def build_unit_graph(
     project: Project, tools: Toolbox, generator: Generator, knowledge: KnowledgeBase, max_attempts: int
 ):
@@ -108,49 +159,9 @@ def build_unit_graph(
             return {"code": "", "author_notes": "", "unusable": str(error), "usage": error.usage.model_dump()}
         return {"code": candidate.code, "author_notes": candidate.notes, "unusable": "", "usage": usage.model_dump()}
 
-    async def check(state: UnitState) -> tuple[dict, str]:
-        """Return (result, level). `ok` is None when the check could not run."""
-        unit, code = state["unit"], state["code"]
-        if state["unusable"]:
-            return {"ok": False, "details": [state["unusable"]]}, "answer"
-        if problems := violations(unit["kind"], code):
-            return {"ok": False, "details": problems}, "policy"
-        dependencies = list(state["dependencies"].values())
-
-        if unit["kind"] == "sql":
-            sources = unit["sources"]
-            setup = [item["code"] for item in dependencies]
-            setup += [project.read(project.sql_setup[name]) for name in sources if name in project.sql_setup]
-            checks = [project.read(project.sql_checks[name]) for name in sources if name in project.sql_checks]
-            result = await tools.call("sandbox", "validate_sql", setup=setup, candidate=code, checks="\n".join(checks))
-            if result["ok"] is None or result.get("stage") == "setup":  # broken setup is not the candidate's fault
-                return result | {"ok": None}, "not executed"
-            return result, "executed" if checks else "applied"
-
-        files = {item["target"]: item["code"] for item in dependencies} | {unit["target"]: code}
-        checked = [name for name in unit["sources"] if name in project.behavior_checks]
-        if not checked:
-            return await tools.call("sandbox", "build_csharp", files=files), "compiled"
-        expected, details = {}, []
-        for name in checked:
-            behavior = project.behavior_checks[name]
-            result = await tools.call(
-                "sandbox",
-                "compare_behavior",
-                legacy_files={file: project.read(f"{project.csharp_dir}/{file}") for file in behavior.legacy_files},
-                migrated_files=files,
-                harness=project.harness(behavior),
-                cases=project.read(behavior.cases),
-            )
-            if not result["ok"]:
-                return result, "behavior" if result["compiled"] else "compiled"
-            expected[name] = result["expected"]
-            details += result["details"]
-        return {"ok": True, "details": details, "expected": expected}, "behavior"
-
     async def verify(state: UnitState) -> Command[Literal["reflect", "__end__"]]:
         announce(state, "verifying", state["attempt"])
-        checked, level = await check(state)
+        checked, level = await _check(state, project, tools)
         ok, details = checked["ok"], checked["details"]
         unit, attempt, history = state["unit"], state["attempt"], state.get("history", [])
         failure = "\n".join(details)

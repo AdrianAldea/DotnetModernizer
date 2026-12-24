@@ -1,0 +1,138 @@
+"""Asks the model for a fix: what it gets to see, and which package changes it may make.
+
+`fixer.guard` checks the edits of source files. The checks for packages are here, because they need NuGet.
+"""
+
+import re
+from collections.abc import Callable
+from pathlib import PurePosixPath
+
+from ..knowledge import KnowledgeBase
+from ..policy import redact
+from . import rules
+from .fixer import Fixer, PackageChange, Proposal
+from .legacy import Lookup
+from .workspace import SOURCE_SUFFIXES, Snapshot
+
+SHOWN_CHARACTERS = 120_000
+MAX_READS = 3
+
+
+def add_usage(left: dict, right: dict) -> dict:
+    return {key: left.get(key, 0) + right.get(key, 0) for key in left | right}
+
+
+async def ask_for_fix(
+    fixer: Fixer, knowledge: KnowledgeBase, snapshot: Snapshot, state: dict, attempt: int
+) -> tuple[Proposal, dict]:
+    """Return the proposal and the usage. The model may ask for more files a few times before it decides."""
+    assessment, problems = state["assessment"], state["problems"]
+    request = {
+        "upgrade": rules.describe_path(assessment["source"], assessment["target"]),
+        "attempt": attempt,
+        "problems": problems[:30],
+        "known_breaking_changes_in_this_code": assessment["findings"][:50],
+        "notes": _notes(knowledge, problems, assessment["findings"], assessment["oldest"]),
+        "files": {},
+        "other_files": [path for path in sorted(snapshot.paths) if PurePosixPath(path).suffix in SOURCE_SUFFIXES][:500],
+        "packages": sorted({f"{item.id} {item.version}" for item in rules.packages(snapshot.texts(rules.is_msbuild))}),
+        "history": [entry for entry in state.get("history", []) if entry["attempt"] > 0],
+    }
+    shown, usage, reads = _files_to_show(problems, assessment["findings"], snapshot.paths), {}, 0
+    while True:
+        proposal, used = await fixer.propose(request | {"files": _shown(shown, snapshot.read)}, assessment["source"])
+        usage = add_usage(usage, used.model_dump())
+        wanted = [path for path in proposal.read if path in snapshot.paths and path not in shown]
+        if proposal.edits or proposal.packages or not wanted or reads == MAX_READS:
+            return proposal, usage
+        shown, reads = [*wanted, *shown], reads + 1
+
+
+async def change_packages(proposal: Proposal, snapshot: Snapshot, lookup: Lookup) -> tuple[dict[str, str], list[str]]:
+    """Return the changed project files, and the reasons against the changes that are not allowed."""
+    texts = snapshot.texts(rules.is_msbuild)
+    used = {package.id.lower() for package in rules.packages(texts)}
+    added, wanted, rejected = {}, {}, []
+    for change in proposal.packages:
+        is_new = change.id.lower() not in used
+        if reason := await _why_not(change, is_new, snapshot.paths, lookup):
+            rejected.append(f"{change.id}: {reason}")
+        elif is_new:
+            added |= rules.add_packages(texts | added, change.project, {change.id: change.version})
+        else:
+            wanted[change.id] = change.version
+    return added | rules.set_versions(texts | added, wanted), rejected
+
+
+async def _why_not(change: PackageChange, is_new: bool, known: set[str], lookup: Lookup) -> str:
+    # Both end up in a project file, where other text could become a command.
+    is_name = re.fullmatch(r"[\w.\-]+", change.id)
+    if not is_name or not re.fullmatch(r"\d+(\.\d+){1,3}(-[\w.\-]+)?", change.version):
+        return "Not a valid package name and version"
+    if is_new and (reason := why_not_add(change, known)):
+        return reason
+    available = await lookup(change.id)
+    if available is not None and change.version not in available:
+        return f"Version {change.version} does not exist"
+    return ""
+
+
+def why_not_add(change: PackageChange, known: set[str]) -> str:
+    """Names from a model can be wrong, and anyone can publish a package under a wrong name.
+
+    NuGet reserves these prefixes for Microsoft.
+    """
+    if not change.id.startswith(("Microsoft.", "System.")):
+        return "The solution does not use this package. Only packages from Microsoft can be added"
+    if change.project not in known or not rules.is_project(change.project):
+        return "`project` must be the project file that needs this package"
+    return ""
+
+
+def new_packages(files: dict[str, str], read: Callable[[str], str]) -> list[dict]:
+    notes = []
+    for path, text in files.items():
+        before = {package.id for package in rules.packages({path: read(path)})}
+        names = [package.id for package in rules.packages({path: text}) if package.id not in before]
+        notes += [{"file": path, "text": f"The AI added the package {name}."} for name in names]
+    return notes
+
+
+def _files_to_show(problems: list[dict], findings: list[dict], known: set[str]) -> list[str]:
+    """Files with errors first. Changed behavior has no location, so the suspects are shown for it."""
+    paths = [item["file"] for item in problems]
+    if any(item["kind"] == "behavior" for item in problems):
+        paths += [item["file"] for item in findings]
+        # A stack trace names the file that failed.
+        text = "\n".join(item["message"] for item in problems)
+        paths += [path for path in sorted(known) if path.endswith(".cs") and f"/{path}:line" in text]
+    return [path for path in dict.fromkeys(paths) if path in known]
+
+
+def _shown(paths: list[str], read: Callable[[str], str]) -> dict[str, str]:
+    shown, size = {}, 0
+    for path in paths:
+        text = redact(read(path))
+        size += len(text)
+        if size > SHOWN_CHARACTERS and shown:
+            break
+        shown[path] = text
+    return shown
+
+
+def _notes(
+    knowledge: KnowledgeBase, problems: list[dict], findings: list[dict], source: float, limit: int = 8
+) -> list[dict]:
+    """Notes that name a finding or an error code, then the best matches for the remaining text."""
+    codes = {item["code"] for item in problems if item["code"]}
+    exact = knowledge.named({item["id"] for item in findings}) + knowledge.mentioning(codes)
+    query = " ".join([*(item["message"][:500] for item in problems[:10]), *codes])
+    similar = [note for note in knowledge.search(query, 3 * limit) if _is_about(note.text, source)]
+    notes = {note.source: note.text for note in [*exact, *similar]}
+    return [{"source": source, "text": text} for source, text in list(notes.items())[:limit]]
+
+
+def _is_about(note: str, source: float) -> bool:
+    """Changes that the old version already had are not news. Lessons from earlier runs name no version."""
+    since = re.match(r"since: ([\d.]+)", note)
+    return since is None or float(since[1]) > source

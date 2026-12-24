@@ -2,54 +2,38 @@ import { useState } from "react";
 import type { MigrationRun } from "./api";
 import { count } from "./text";
 import { Proof } from "./Proof";
-import { RUN_STATUS } from "./StartView";
+import { Decision, RunPage, Stopped, type RunActions } from "./RunPage";
 import { UnitView } from "./UnitView";
 
-interface Props {
+interface Props extends RunActions {
   run: MigrationRun;
-  onDecide: (approved: boolean) => void;
-  onContinue: () => void;
 }
-
 
 function Summary({ run, onDecide, onContinue }: Props) {
   const risks = run.units.reduce((sum, unit) => sum + unit.risks.length, 0);
   switch (run.status) {
     case "waiting":
       return (
-        <div className="decision">
-          <p>
-            <strong>
-              The plan covers {count(run.units.length, "file")} and found {count(risks, "risk")}.
-            </strong>{" "}
-            Select a file to see its risks. Nothing has been migrated yet.
-          </p>
-          <button className="primary" onClick={() => onDecide(true)}>
-            Approve and migrate
-          </button>
-          <button onClick={() => onDecide(false)}>Reject plan</button>
-        </div>
+        <Decision approve="Approve and migrate" onDecide={onDecide}>
+          <strong>
+            The plan covers {count(run.units.length, "file")} and found {count(risks, "risk")}.
+          </strong>{" "}
+          Select a file to see its risks. Nothing has been migrated yet.
+        </Decision>
       );
     case "running": {
       const done = run.units.filter((unit) => unit.status !== "pending" && unit.status !== "running").length;
       return (
         <p role="status">
-          {run.units.length === 0 ? "Analyzing the source files…" : `${done} of ${count(run.units.length, "file")} done`}
+          {run.units.length === 0
+            ? "Analyzing the source files…"
+            : `${done} of ${count(run.units.length, "file")} done`}
         </p>
       );
     }
     case "failed":
     case "paused":
-      return (
-        <div className="decision">
-          <p>
-            <strong>{run.error || "This run stopped before it was finished."}</strong> Completed work is saved.
-          </p>
-          <button className="primary" onClick={onContinue}>
-            Continue run
-          </button>
-        </div>
-      );
+      return <Stopped error={run.error} onContinue={onContinue} />;
     case "rejected":
       return <p>You rejected this plan. Nothing was migrated.</p>;
     case "finished": {
@@ -85,16 +69,7 @@ export function RunView(props: Props) {
   const unit = run.units.find((candidate) => candidate.id === selected) ?? run.units[0];
 
   return (
-    <div className="run">
-      <header>
-        <a href="#">All projects</a>
-        <h1>{run.project}</h1>
-        <span className="quiet">{RUN_STATUS[run.status]}</span>
-      </header>
-      <section className="summary">
-        <Summary {...props} />
-        {run.warning && <p className="notice">{run.warning}</p>}
-      </section>
+    <RunPage run={run} title={run.project} summary={<Summary {...props} />}>
       {unit && (
         <div className="workspace">
           <nav aria-label="Files in migration order">
@@ -120,6 +95,6 @@ export function RunView(props: Props) {
           <UnitView key={unit.id} unit={unit} />
         </div>
       )}
-    </div>
+    </RunPage>
   );
 }

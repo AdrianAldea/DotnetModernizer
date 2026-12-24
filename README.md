@@ -63,7 +63,9 @@ uv sync --extra web
 uv run modernizer serve samples/net6-warehouse
 ```
 
-Open <http://localhost:8000>. For the terminal, use `uv run modernizer upgrade samples/net6-warehouse`; it needs neither Node nor the `web` extra.
+Open <http://localhost:8000>. To work on another solution, use **Load a project** on that page: paste the path of its folder, or browse to it. The page can only load folders below your home folder. For others, start it with `--root`, for example `uv run modernizer serve --root /mnt/c/code`.
+
+For the terminal, use `uv run modernizer upgrade samples/net6-warehouse`; it needs neither Node nor the `web` extra.
 
 The demo needs no API key. It plays back recorded AI answers. One of them is wrong on purpose: it replaces the obsolete password API with a stronger algorithm. That compiles, but every stored password would stop working. The comparison catches it.
 
@@ -195,7 +197,7 @@ Two runs on one small sample do not measure the model. They used an earlier vers
 | `modernizer upgrade <folder> --to 10` | Upgrade a solution |
 | `modernizer run <folder>` | Rewrite legacy files |
 | `modernizer init <folder>` | Prepare a folder for `run` |
-| `modernizer serve <folder>...` | Open the web app |
+| `modernizer serve [<folder>...]` | Open the web app. `--root` sets where the page may load projects from |
 | `modernizer resume <run-id>` | Continue a paused or crashed run |
 | `modernizer eval` | Measure a model on rewrites |
 | `uv run pytest`, `npm test` in `web/` | Run the tests. They skip what Docker or the database cannot support |

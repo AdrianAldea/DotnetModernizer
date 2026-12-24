@@ -7,6 +7,7 @@ import pytest
 
 pytest.importorskip("fastapi")
 
+from modernizer.catalog import Catalog
 from modernizer.runs import RunStore
 from modernizer.tools import Toolbox, ToolError
 from modernizer.web import create_app
@@ -18,9 +19,10 @@ OPTIONS = {"model": "replay", "sandbox": "docker", "max_attempts": 3}
 
 
 @asynccontextmanager
-async def client(tmp_path, tools, host="localhost", project=SAMPLE, toolbox=None):
+async def client(tmp_path, tools, host="localhost", project=SAMPLE, toolbox=None, root=None):
     toolbox = toolbox or (lambda sandbox, workspaces: tools)
-    app = create_app(RunStore(tmp_path / "home"), [project], tmp_path / "out", OPTIONS, toolbox)
+    catalog = Catalog([project], root or tmp_path, tmp_path / "home/web/projects.json")
+    app = create_app(RunStore(tmp_path / "home"), catalog, tmp_path / "out", OPTIONS, toolbox)
     async with (
         app.router.lifespan_context(app),
         httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url=f"http://{host}") as http,
@@ -87,7 +89,8 @@ async def test_an_upgrade_from_start_to_patch(tmp_path, sdks):
     warehouse = SAMPLE.parent / "net6-warehouse"
     async with client(tmp_path, None, project=warehouse, toolbox=Toolbox) as http:
         overview = (await http.get("/api/overview")).json()
-        assert overview["projects"] == [{"name": "net6-warehouse", "kind": "upgrade"}]
+        expected = {"name": "net6-warehouse", "kind": "upgrade", "path": str(warehouse), "removable": False}
+        assert overview["projects"] == [expected]
         assert overview["targets"] == [11, 10, 9, 8] and overview["recommended"] == 10
         assert (await http.post("/api/runs", json={"project": "net6-warehouse", "target": 7})).status_code == 422
         run_id = (await http.post("/api/runs", json={"project": "net6-warehouse"})).json()["id"]
@@ -109,3 +112,74 @@ async def test_unknown_projects_runs_and_hosts_are_refused(tmp_path, fake):  # n
         assert (await http.get("/api/runs/abcdef12")).status_code == 404
     async with client(tmp_path, fake, host="evil.example") as http:
         assert (await http.get("/api/overview")).status_code == 400
+
+
+async def test_a_project_loaded_in_the_page_can_be_started_and_removed(tmp_path, fake):  # noqa: F811
+    async with client(tmp_path, fake, project=SAMPLE.parent / "net6-warehouse", root=SAMPLE.parent) as http:
+        listed = (await http.get("/api/folders")).json()
+        assert {"name": "legacy-orders", "path": str(SAMPLE), "is_project": True} in listed["folders"]
+        loaded = await http.post("/api/projects", json={"path": str(SAMPLE)})
+        assert (loaded.status_code, loaded.json()) == (201, {"name": "legacy-orders"})
+        run_id = (await http.post("/api/runs", json={"project": "legacy-orders"})).json()["id"]
+        await until(http, run_id, "waiting")
+
+        assert (await http.delete("/api/projects/legacy-orders")).status_code == 200
+        assert (await http.get(f"/api/runs/{run_id}")).status_code == 404, "its runs are hidden with it"
+        await http.post("/api/projects", json={"path": str(SAMPLE)})
+        assert (await http.get(f"/api/runs/{run_id}")).json()["status"] == "waiting", "and come back with it"
+
+
+async def test_a_project_with_an_active_run_cannot_be_removed(tmp_path):
+    class Waits:
+        async def __aenter__(self):
+            await asyncio.Event().wait()
+
+        async def __aexit__(self, *error):
+            return None
+
+    async with client(tmp_path, None, toolbox=lambda *arguments: Waits(), root=SAMPLE.parent) as http:
+        other = SAMPLE.parent / "net6-warehouse"
+        await http.post("/api/projects", json={"path": str(other)})
+        await http.post("/api/runs", json={"project": "net6-warehouse"})
+        assert (await http.delete("/api/projects/net6-warehouse")).status_code == 409
+        assert (await http.post("/api/runs", json={"project": "legacy-orders"})).status_code == 409, "one at a time"
+        loaded = await http.post("/api/projects", json={"path": str(SAMPLE.parent / "net48-invoices")})
+        assert loaded.status_code == 201, "another project can be loaded meanwhile"
+
+
+async def test_the_page_cannot_reach_other_folders(tmp_path):
+    async with client(tmp_path, None) as http:
+        for path in (str(SAMPLE), str(tmp_path / ".."), "relative", str(tmp_path / "missing"), str(tmp_path)):
+            answer = await http.post("/api/projects", json={"path": path})
+            assert answer.status_code == 422 and answer.json()["detail"], path
+        assert (await http.get("/api/folders", params={"path": "/"})).status_code == 422
+        assert (await http.delete("/api/projects/legacy-orders")).status_code == 404, "named on the command line"
+
+
+async def test_the_app_starts_without_projects(tmp_path):
+    app = create_app(RunStore(tmp_path / "home"), Catalog([], tmp_path, tmp_path / "list.json"), tmp_path, OPTIONS)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://localhost") as http:
+        overview = (await http.get("/api/overview")).json()
+        assert overview["projects"] == [] and overview["runs"] == []
+
+
+async def test_other_web_sites_are_refused(tmp_path):
+    async with client(tmp_path, None) as http:
+        for site, status in (("cross-site", 403), ("same-site", 403), ("same-origin", 200), ("none", 200)):
+            answer = await http.get("/api/folders", headers={"Sec-Fetch-Site": site})
+            assert answer.status_code == status, site
+
+
+async def test_a_broken_project_does_not_hide_the_others(tmp_path, fake):  # noqa: F811
+    broken = tmp_path / "broken"
+    broken.mkdir()
+    config = broken / "modernizer.json"
+    config.write_text('{"name": "broken", "root_namespace": "Broken"}')
+    async with client(tmp_path, fake) as http:
+        await http.post("/api/projects", json={"path": str(broken)})
+        run_id = (await http.post("/api/runs", json={"project": "broken"})).json()["id"]
+        await asyncio.sleep(0.3)
+        config.write_text("{")
+        overview = await http.get("/api/overview")
+        assert overview.status_code == 200
+        assert run_id not in [run["id"] for run in overview.json()["runs"]]
