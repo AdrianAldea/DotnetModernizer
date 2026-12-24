@@ -104,6 +104,8 @@ The model can also run on your own PC, see [local models](#local-models-with-oll
 }
 ```
 
+`samples/net6-bookings` has unit tests and no recorded answers. .NET 8 changes nothing there. On .NET 10, one test fails, and the report names it.
+
 **If nothing can be compared, the report says that the result only compiles.** Programs run without network, so checks that need a database or another service cannot work.
 
 ### .NET Framework

@@ -53,3 +53,28 @@ def test_edge_cases_are_migrated(sample, expected, tmp_path, monkeypatch, sandbo
 def test_a_misspelled_check_stops_the_run(tmp_path, monkeypatch, capsys):
     assert run("edge-cases/misspelled-check", tmp_path, monkeypatch) == 2
     assert "names files that do not exist: TaxCalculater.cs" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("target", "outcome", "failing"),
+    [
+        ("8", "behaves like the old version in 6 tests and 3 output lines", False),
+        ("10", "it behaves differently. Compared: 6 tests and 3 output lines", True),
+    ],
+)
+def test_bookings_differ_only_from_net9_on(target, outcome, failing, tmp_path, monkeypatch, sdks):
+    sdks("6.0", "10.0", f"{target}.0")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["modernizer", "upgrade", str(SAMPLES / "net6-bookings"), "--to", target, "--model", "none", "--yes"],
+    )
+    with pytest.raises(SystemExit):
+        cli.main()
+    report = next(tmp_path.glob("out/*/report.md")).read_text("utf-8")
+    if "api.nuget.org" in report:
+        pytest.skip("needs xUnit from nuget.org")
+    assert outcome in report
+    assert ("A_closed_room_is_not_shown_as_empty passed before and fails now" in report) == failing
+    assert "The_mail_server_answers" in report.partition("## Failed before the upgrade")[2]
