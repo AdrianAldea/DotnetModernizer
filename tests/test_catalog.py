@@ -73,11 +73,14 @@ def test_loaded_projects_survive_a_restart(root, open_catalog):
     catalog = open_catalog(first)
     assert catalog.load(str(second)).name == "shop (2)", "equal names stay apart"
     assert catalog.load(str(second)).name == "shop (2)", "loading twice changes nothing"
-    assert catalog.load(str(first)).is_loaded is False
+    assert catalog.load(str(first)).name == "shop"
     restarted = open_catalog(first)
-    assert [(offer.name, offer.is_loaded) for offer in restarted.offers] == [("shop", False), ("shop (2)", True)]
+    assert [offer.name for offer in restarted.offers] == ["shop", "shop (2)"]
     restarted.remove("shop (2)")
-    assert [offer.name for offer in open_catalog(first).offers] == ["shop"]
+    restarted.remove("shop")
+    assert restarted.offers == []
+    assert [offer.name for offer in open_catalog(first).offers] == ["shop"], "named again, so it is back"
+    assert open_catalog().offers == []
 
 
 def test_a_missing_folder_is_skipped_but_not_forgotten(root, open_catalog):

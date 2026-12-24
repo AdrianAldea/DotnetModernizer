@@ -25,7 +25,6 @@ class Offer:
 
     name: str
     root: Path
-    is_loaded: bool = False  # in the page, so it can be removed there
 
     @property
     def kind(self) -> str:
@@ -48,7 +47,7 @@ class Catalog:
             self._add(folder)
         for text in self._read():
             try:
-                self._add(self._loadable(text), is_loaded=True)
+                self._add(self._loadable(text))
             except (ValueError, OSError) as error:
                 self.skipped.append(str(error))
 
@@ -68,12 +67,15 @@ class Catalog:
         with self._lock:
             if known := self.at(folder):
                 return known
-            offer = self._add(folder, is_loaded=True)
+            offer = self._add(folder)
             self._write([*self._read(), str(folder)])
             return offer
 
     def remove(self, name: str) -> None:
-        """Forget a loaded project. Its folder and its runs stay."""
+        """Take a project off the list. Its folder and its runs stay.
+
+        A project that is named on the command line comes back with the next start.
+        """
         with self._lock:
             offer = self._offers.pop(name)
             self._write([text for text in self._read() if text != str(offer.root)])
@@ -95,13 +97,13 @@ class Catalog:
             ],
         }
 
-    def _add(self, folder: Path, is_loaded: bool = False) -> Offer:
+    def _add(self, folder: Path) -> Offer:
         base = Project.load(folder).name if (folder / CONFIG).exists() else folder.name
         name, number = base, 2
         while name in self._offers and self._offers[name].root != folder:
             name, number = f"{base} ({number})", number + 1
         if name not in self._offers:
-            self._offers[name] = Offer(name, folder, is_loaded)
+            self._offers[name] = Offer(name, folder)
         return self._offers[name]
 
     def _inside(self, text: str) -> Path:

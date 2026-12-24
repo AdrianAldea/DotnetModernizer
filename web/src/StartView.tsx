@@ -19,16 +19,14 @@ export function StartView({ overview, onStart, onLoaded, onRemove }: Props) {
         You get a plan first. Your code does not run until you approve it, and your original files are never changed.
       </p>
       <ul className="projects">
-        {overview.projects.map(({ name, kind, path, removable }) => (
+        {overview.projects.map(({ name, kind, path }) => (
           <li key={name}>
             <span className="project">
               <span className="file">{name}</span>
               <span className="file quiet">{path}</span>
-              {removable && (
-                <button className="link" aria-label={`Remove ${name} from the list`} onClick={() => onRemove(name)}>
-                  Remove from list
-                </button>
-              )}
+              <button className="link" aria-label={`Remove ${name} from the list`} onClick={() => onRemove(name)}>
+                Remove from list
+              </button>
             </span>
             {kind === "upgrade" ? (
               <span className="choice">

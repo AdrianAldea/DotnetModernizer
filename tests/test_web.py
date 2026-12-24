@@ -90,7 +90,7 @@ async def test_an_upgrade_from_start_to_patch(tmp_path, sdks):
     warehouse = SAMPLE.parent / "net6-warehouse"
     async with client(tmp_path, None, project=warehouse, toolbox=Toolbox) as http:
         overview = (await http.get("/api/overview")).json()
-        expected = {"name": "net6-warehouse", "kind": "upgrade", "path": str(warehouse), "removable": False}
+        expected = {"name": "net6-warehouse", "kind": "upgrade", "path": str(warehouse)}
         assert overview["projects"] == [expected]
         assert overview["targets"] == [11, 10, 9, 8] and overview["recommended"] == 10
         assert (await http.post("/api/runs", json={"project": "net6-warehouse", "target": 7})).status_code == 422
@@ -154,7 +154,9 @@ async def test_the_page_cannot_reach_other_folders(tmp_path):
             answer = await http.post("/api/projects", json={"path": path})
             assert answer.status_code == 422 and answer.json()["detail"], path
         assert (await http.get("/api/folders", params={"path": "/"})).status_code == 422
-        assert (await http.delete("/api/projects/legacy-orders")).status_code == 404, "named on the command line"
+        assert (await http.delete("/api/projects/unknown")).status_code == 404
+        assert (await http.delete("/api/projects/legacy-orders")).status_code == 200, "named on the command line"
+        assert (await http.get("/api/overview")).json()["projects"] == []
 
 
 async def test_the_app_starts_without_projects(tmp_path):

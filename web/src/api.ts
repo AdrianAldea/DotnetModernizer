@@ -131,8 +131,6 @@ export interface Offer {
   name: string;
   kind: Run["kind"];
   path: string;
-  /** Loaded in the page, not named on the command line */
-  removable: boolean;
 }
 
 export interface FolderList {

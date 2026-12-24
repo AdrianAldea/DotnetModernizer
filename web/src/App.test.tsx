@@ -201,7 +201,7 @@ test("attempts show whether they were kept, undone or rejected", async () => {
 
 test("a folder is picked, loaded and removed again", async () => {
   window.location.hash = "";
-  const shop = { name: "Shop", kind: "upgrade", path: "/code/Shop", removable: true };
+  const shop = { name: "Shop", kind: "upgrade", path: "/code/Shop" };
   let projects: (typeof shop)[] = [];
   const requests: string[] = [];
   vi.stubGlobal("fetch", async (path: string, options: RequestInit) => {

@@ -84,10 +84,7 @@ def create_app(store: RunStore, catalog: Catalog, out: Path, options: dict, tool
             if len(runs) == 20:
                 break
         return {
-            "projects": [
-                {"name": offer.name, "kind": offer.kind, "path": str(offer.root), "removable": offer.is_loaded}
-                for offer in catalog.offers
-            ],
+            "projects": [{"name": offer.name, "kind": offer.kind, "path": str(offer.root)} for offer in catalog.offers],
             "targets": sorted((version for version in SUPPORT_ENDS if version >= OLDEST_TARGET), reverse=True),
             "recommended": RECOMMENDED,
             "model": options["model"],
@@ -113,7 +110,7 @@ def create_app(store: RunStore, catalog: Catalog, out: Path, options: dict, tool
     @app.delete("/api/projects/{name:path}")
     def remove(name: str) -> dict:
         offer = catalog.get(name)
-        if offer is None or not offer.is_loaded:
+        if offer is None:
             raise HTTPException(404, "Unknown project")
         if live.active and store.load(live.active).project == offer.root:
             raise HTTPException(409, "A run of this project is active. Wait until it stops.")
