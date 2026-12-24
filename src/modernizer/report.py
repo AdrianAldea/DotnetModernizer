@@ -125,7 +125,7 @@ def write_solution(project: Project, plan: list[dict], results: dict[str, dict],
             check = project.behavior_checks[source_file]
             folder = re.sub(r"\W", "_", source_file.removesuffix(".cs")) + "Checks"
             space = f"{name}.Tests.{folder}"
-            harness = f"namespace {space};\n\n{project.read(check.harness)}"
+            harness = f"namespace {space};\n\n{project.harness(check)}"
             _write(tests / folder / "Harness.cs", harness)
             _write(tests / folder / "cases.json", project.read(check.cases))
             _write(tests / folder / "legacy-output.txt", "\n".join(expected) + "\n")

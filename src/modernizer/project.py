@@ -7,15 +7,18 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
+from .characterization import Cases, write_harness
+
 CONFIG = "modernizer.json"
 _SKIPPED_FOLDERS = {"bin", "obj", "packages", "node_modules", "TestResults"}
 _SKIPPED_FILES = ("*.Designer.cs", "*.designer.cs", "*.g.cs", "*.g.i.cs", "AssemblyInfo.cs")
 
 
 class BehaviorCheck(BaseModel):
-    harness: str
     cases: str
     legacy_files: list[str]
+    harness: str = ""  # a C# file. Without one, it is generated from `cases`
+    legacy_namespaces: list[str] = []  # for the generated harness
 
 
 class Project(BaseModel):
@@ -43,6 +46,8 @@ class Project(BaseModel):
         except ValueError as error:  # invalid JSON or a missing field
             raise ValueError(f"{root / CONFIG} is not valid: {error}") from error
         project._check_names()
+        for check in project.behavior_checks.values():
+            project.harness(check)  # so that a mistake in a cases file is found before the run starts
         return project
 
     def _check_names(self) -> None:
@@ -59,6 +64,15 @@ class Project(BaseModel):
             if other := owners.get(target.lower()):  # one would overwrite the other
                 raise ValueError(f"{other} and {name} have the same target: {target}")
             owners[target.lower()] = name
+
+    def harness(self, check: BehaviorCheck) -> str:
+        if check.harness:
+            return self.read(check.harness)
+        try:
+            cases = Cases.model_validate_json(self.read(check.cases))
+        except ValueError as error:
+            raise ValueError(f"{check.cases} is not valid: {error}") from error
+        return write_harness(cases, self.root_namespace, check.legacy_namespaces)
 
     def read(self, relative: str) -> str:
         path = (self.root / relative).resolve()

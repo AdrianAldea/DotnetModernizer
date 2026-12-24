@@ -3,6 +3,7 @@
 import argparse
 import asyncio
 import shlex
+import signal
 import sys
 from pathlib import Path
 
@@ -85,6 +86,15 @@ def _print_upgrade_event(event: dict) -> None:
         print(f"  {_STEPS[event['step']]}{attempt}", flush=True)
 
 
+def _ask_for_approval() -> bool:
+    # asyncio replaces the Ctrl+C handler and only acts on it once this blocking input() returns.
+    previous = signal.signal(signal.SIGINT, signal.default_int_handler)
+    try:
+        return input("Approve this plan? [y/N] ").strip().lower() == "y"
+    finally:
+        signal.signal(signal.SIGINT, previous)
+
+
 async def carry_out(store: RunStore, run_id: str, *, approve: bool) -> int:
     settings = store.load(run_id)
     is_upgrade = settings.kind == "upgrade"
@@ -99,7 +109,7 @@ async def carry_out(store: RunStore, run_id: str, *, approve: bool) -> int:
         if not approve and not sys.stdin.isatty():
             print(f"Waiting for approval. Continue with: modernizer resume {run_id} --yes")
             return 0
-        answer = approve or input("Approve this plan? [y/N] ").strip().lower() == "y"
+        answer = approve or _ask_for_approval()
         run = await advance(store, run_id, approve=answer, on_event=on_event)
     if run["status"] == "rejected":
         print("Plan rejected. Nothing was changed.")

@@ -8,7 +8,7 @@ LangGraph workflow, two MCP servers, retrieval, reflection, approval, checkpoint
 ## Phase 2: safe live runs (one item left)
 - [x] Containers without network, as a non-root user, with resource limits
 - [x] SQL as a restricted role in a temporary database
-- [x] xUnit characterization tests from the recorded legacy output
+- [x] xUnit characterization tests from the recorded legacy output, and a list of inputs instead of a hand-written harness
 - [x] Tokens, API retries, hidden connection string passwords
 - [x] Local models with Ollama, so a live run needs no key
 - [ ] Run a live model on the sample and publish the pass rate. The first two runs with `qwen3:8b` are in the README; they were made before the answer limit and before this version

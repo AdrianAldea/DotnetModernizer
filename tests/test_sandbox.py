@@ -5,6 +5,7 @@ import subprocess
 import psycopg
 import pytest
 
+from modernizer.characterization import Cases, write_harness
 from modernizer.tools import Toolbox, ToolError
 
 
@@ -81,7 +82,7 @@ async def test_memory_is_limited(docker_sandbox):
 
 
 def leftover_containers() -> str:
-    listing = ["docker", "ps", "--all", "--quiet", "--filter", "name=modernizer-"]
+    listing = ["docker", "ps", "--all", "--quiet", "--filter", "name=^modernizer-"]
     return subprocess.run(listing, capture_output=True, text=True).stdout
 
 
@@ -127,6 +128,56 @@ async def test_broken_legacy_harness_is_not_blamed_on_the_candidate(sandbox):
             await tools.call(
                 "sandbox", "compare_behavior", legacy_files={}, migrated_files={}, harness="nonsense", cases="[]"
             )
+
+
+def generated_check(legacy: str, migrated: str) -> dict:
+    """One method in both versions, with a generated harness."""
+    cases = Cases(call="new Quirks().Get()", cases=[{"name": "case"}])
+    return {
+        "legacy_files": {"Quirks.cs": f"namespace Old {{ public class Quirks {{ {legacy} }} }}"},
+        "migrated_files": {"Quirks.cs": f"namespace New; public class Quirks {{ {migrated} }}"},
+        "harness": write_harness(cases, "New", ["Old"]),
+        "cases": "{}",
+    }
+
+
+@pytest.mark.parametrize(
+    ("legacy", "migrated", "ok"),
+    [
+        ("public object Get() { return 1.50m; }", "public decimal Get() => 1.50m;", True),
+        ("public object Get() { return 1.50m; }", "public decimal Get() => 1.5m;", False),  # prints differently
+        (
+            "public object Get() { return new System.Collections.ArrayList { 1 }; }",
+            "public List<int> Get() => [1];",
+            True,
+        ),
+        ("public int Get() { throw new System.FormatException(); }", "public int Get() => 0;", False),
+        ("public int Get() { throw new System.FormatException(); }", 'public int Get() => int.Parse("x");', True),
+        ('public string Get() { return "a\\"\\n\\u2028ș{}"; }', 'public string Get() => "a\\"\\n\\u2028ș{}";', True),
+        ("public int Get() { return 1; }", 'public int Get() { Console.WriteLine("noise"); return 1; }', True),
+        ("public int Get() { return 1; }", "public int Get() { Environment.Exit(0); return 1; }", False),
+    ],
+    ids=["same", "scale", "list", "no exception", "same exception", "special characters", "prints", "exits"],
+)
+async def test_a_generated_harness_judges_the_migrated_code(sandbox, legacy, migrated, ok):
+    async with Toolbox(sandbox) as tools:
+        result = await tools.call("sandbox", "compare_behavior", **generated_check(legacy, migrated))
+    assert result["ok"] is ok, result["details"]
+
+
+@pytest.mark.parametrize(
+    ("body", "message"),
+    [
+        ("return System.Guid.NewGuid();", "different answer in every run"),
+        ("return new Quirks();", "nothing to compare"),
+        ("return Missing;", "Legacy harness does not compile"),
+    ],
+)
+async def test_legacy_answers_that_prove_nothing_are_not_blamed_on_the_candidate(sandbox, body, message):
+    check = generated_check(f"public object Get() {{ {body} }}", "public object Get() => 1;")
+    async with Toolbox(sandbox) as tools:
+        with pytest.raises(ToolError, match=message):
+            await tools.call("sandbox", "compare_behavior", **check)
 
 
 @pytest.mark.parametrize(

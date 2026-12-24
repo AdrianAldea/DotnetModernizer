@@ -9,6 +9,7 @@ import hashlib
 import os
 import secrets
 import uuid
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 import psycopg
@@ -76,16 +77,18 @@ async def check_environment() -> dict[str, Any]:
         code = -1
     sdk = _result(code == 0, *([] if code == 0 else [advice]))
 
+    return {"mode": MODE, "dotnet": sdk, "database": await _with_database(_check_database)}
+
+
+async def _check_database() -> dict[str, Any]:
     url = os.environ.get("SANDBOX_DATABASE_URL")
     if not url:
-        database = _result(False, "SANDBOX_DATABASE_URL is not set.")
-    else:
-        try:
-            async with await psycopg.AsyncConnection.connect(url, connect_timeout=5):
-                database = _result(True)
-        except psycopg.Error as error:
-            database = _result(False, f"Cannot connect: {str(error).strip()}")
-    return {"mode": MODE, "dotnet": sdk, "database": database}
+        return _result(False, "SANDBOX_DATABASE_URL is not set.")
+    try:
+        async with await psycopg.AsyncConnection.connect(url, connect_timeout=5):
+            return _result(True)
+    except psycopg.Error as error:
+        return _result(False, f"Cannot connect: {str(error).strip()}")
 
 
 @server.tool()
@@ -122,12 +125,17 @@ async def compare_behavior(
     """Run one harness against legacy and migrated code and compare every output line."""
     key = hashlib.sha256(repr((sorted(legacy_files.items()), harness, cases)).encode()).hexdigest()
     if key not in _legacy_outputs:
-        lines, problems = await _harness_output(legacy_files, harness, cases, legacy=True)
+        runs = [_harness_output(legacy_files, harness, cases, legacy=True) for _ in range(2)]
+        (lines, problems), (again, _) = await asyncio.gather(*runs)
         if problems:
             # A retry cannot repair the legacy side, so do not blame the candidate.
             raise SandboxError("\n".join(problems))
         if not lines:
             raise SandboxError("The harness printed nothing, so there is nothing to compare.")
+        if lines != again:  # such as a new id or the current time
+            changed = [f"{one} | {two}" for one, two in zip(lines, again, strict=False) if one != two]
+            problems = ["The legacy code gives a different answer in every run:", *_shorten(changed)]
+            raise SandboxError("\n".join(problems))
         _legacy_outputs[key] = lines
     expected = _legacy_outputs[key]
 
@@ -145,6 +153,24 @@ async def compare_behavior(
 @server.tool()
 async def validate_sql(setup: list[str], candidate: str, checks: str = "") -> dict[str, Any]:
     """Apply SQL to a throwaway PostgreSQL database as a restricted role, then run assertions on it."""
+    return await _with_database(lambda: _validate_sql(setup, candidate, checks))
+
+
+async def _with_database(work: Callable[[], Awaitable[dict]]) -> dict[str, Any]:
+    """Run database code in a thread with its own event loop.
+
+    On Windows, psycopg does not work with the default event loop, and the default is the only one that can
+    start processes. So the two need different loops there.
+    """
+
+    def run() -> dict:
+        with asyncio.Runner(loop_factory=asyncio.SelectorEventLoop) as runner:
+            return runner.run(work())
+
+    return await asyncio.to_thread(run)
+
+
+async def _validate_sql(setup: list[str], candidate: str, checks: str) -> dict[str, Any]:
     url = os.environ.get("SANDBOX_DATABASE_URL")
     if not url:
         return _result(None, "SANDBOX_DATABASE_URL is not set, so the SQL was not executed.")

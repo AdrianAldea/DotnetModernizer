@@ -139,7 +139,7 @@ def build_unit_graph(
                 "compare_behavior",
                 legacy_files={file: project.read(f"{project.csharp_dir}/{file}") for file in behavior.legacy_files},
                 migrated_files=files,
-                harness=project.read(behavior.harness),
+                harness=project.harness(behavior),
                 cases=project.read(behavior.cases),
             )
             if not result["ok"]:

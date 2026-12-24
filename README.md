@@ -147,7 +147,7 @@ export SANDBOX_DATABASE_URL=postgresql://postgres:postgres@localhost:5433/postgr
 uv run modernizer run samples/legacy-orders
 ```
 
-Each file is rewritten, compiled and compared with the output of the legacy code. SQL runs on a real PostgreSQL. `modernizer init <folder>` prepares your own project. See the [architecture](docs/architecture.md) for details and limits.
+Each file is rewritten, compiled and compared with the output of the legacy code. You only list the [inputs](docs/architecture.md#behavior-checks); the expected values come from the legacy code, and you get them as xUnit tests. SQL runs on a real PostgreSQL. `modernizer init <folder>` prepares your own project. See the [architecture](docs/architecture.md) for details and limits.
 
 `modernizer eval` measures how well a model handles 24 small rewrites with known traps. See [evals](evals/README.md).
 

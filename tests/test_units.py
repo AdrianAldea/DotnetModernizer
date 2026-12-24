@@ -1,10 +1,12 @@
 import json
+import signal
 from pathlib import Path
 
 import pytest
 from langchain_core.messages import AIMessage
 
 from modernizer import cli
+from modernizer.characterization import Cases, write_harness
 from modernizer.evals import interval, load_cases
 from modernizer.graph import build_unit_graph
 from modernizer.knowledge import KnowledgeBase
@@ -129,6 +131,35 @@ def test_configuration_mistakes_are_errors(tmp_path, settings, message):
         configure(tmp_path, **settings)
 
 
+@pytest.mark.parametrize(
+    ("cases", "message"),
+    [
+        ({"call": "x", "cases": []}, "at least 1 item"),
+        ({"call": "x", "cases": [{"name": "a"}, {"name": "a"}]}, "different names: a"),
+        ({"call": "x", "cases": [{"name": "a\nb"}]}, "match pattern"),
+        ({"call": "x", "cases": [{"name": "a", "input": {}}]}, "Extra inputs"),
+    ],
+)
+def test_mistakes_in_a_cases_file_are_found_at_the_start(tmp_path, cases, message):
+    (tmp_path / "cases.json").write_text(json.dumps(cases))
+    with pytest.raises(ValueError, match=message):
+        configure(tmp_path, behavior_checks={"a.sql": {"cases": "cases.json", "legacy_files": []}})
+
+
+def test_the_generated_harness_is_readable():
+    cases = Cases(call="Tax.Of(amount)", cases=[{"name": 'zero "rate"', "given": {"amount": "0m"}}])
+    code = write_harness(cases, "Shop", ["Old", "Old.Rules"])
+    assert "#if LEGACY\nusing Old;\nusing Old.Rules;\n#else\nusing Shop;\n#endif" in code
+    assert (
+        """        {
+            var amount = 0m;
+            yield return "zero \\"rate\\" => " + Observe(() => (object)(Tax.Of(amount)));
+        }
+"""
+        in code
+    )
+
+
 def test_valid_configuration_loads(tmp_path):
     assert configure(tmp_path, sql_targets={"a.sql": "views/a.sql"}).target(["a.sql"]) == "views/a.sql"
 
@@ -152,6 +183,20 @@ def test_an_interrupted_run_says_how_to_continue(capsys, interruption):
         cli._finish(interrupted(), "\nContinue with: modernizer resume abc")
     assert stopped.value.code == 130
     assert "modernizer resume abc" in capsys.readouterr().err
+
+
+def test_one_ctrl_c_is_enough_at_the_approval_question(monkeypatch, capsys):
+    def press_ctrl_c(_):
+        signal.raise_signal(signal.SIGINT)
+        pytest.fail("the question is still waiting for an answer")
+
+    async def ask():
+        cli._ask_for_approval()
+
+    monkeypatch.setattr("builtins.input", press_ctrl_c)
+    with pytest.raises(SystemExit) as stopped:
+        cli._finish(ask(), "")
+    assert stopped.value.code == 130
 
 
 async def test_broken_setup_is_not_blamed_on_the_candidate():

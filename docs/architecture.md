@@ -15,6 +15,7 @@ Two workflows share the same tools, checkpoints, sandbox and web app. [Upgrade](
 | `upgrade/fixer.py` | Asks the model for fixes and checks them before they are used |
 | `upgrade/workspace.py` | Private copy of the solution, patch, encodings and line endings |
 | `graph.py`, `planner.py`, `project.py` | The rewrite workflow, its order and its input |
+| `characterization.py` | Writes the harness of a behavior check from a list of inputs |
 | `models.py` | Recorded and live models, including local ones with Ollama |
 | `knowledge.py`, `knowledge/` | Retrieval over notes and learned lessons |
 | `policy.py` | Guardrails for what is sent out and what comes back |
@@ -122,6 +123,17 @@ The report never says just "passed". It states the evidence.
 | `answer` (failures only) | The model gave no usable answer: not the requested JSON, or cut off. This is a failed attempt |
 | `not executed` | No database was available, so the unit is marked `needs_review` |
 
+### Behavior checks
+
+A person lists inputs, and the legacy code supplies the expected values. A cases file, such as `samples/legacy-orders/checks/pricing-cases.json`, holds one C# expression to call and, per case, the C# expressions for its variables. Then:
+
+1. **Generate.** `characterization.py` writes a small C# program that prints the result of every case, or the type of the exception.
+2. **Record.** It runs twice on the legacy code. If the two outputs differ, the legacy answers prove nothing, and the run stops with an explanation.
+3. **Compare.** The same program runs on the migrated code, in a container that never sees the expected values.
+4. **Keep.** Accepted files are written with xUnit tests that expect the recorded output.
+
+For more than one call per case, name your own C# file as `harness` in `modernizer.json`. The cases in `evals/cases/` show how. See [ADR 14](adr/0014-generate-the-harness-from-inputs.md).
+
 ## Pattern map
 
 | Pattern | Where | Problem it solves |
@@ -178,6 +190,7 @@ What remains:
 - NuGet packages are not available in the sandbox. Code that needs them does not compile there, unless you build your own image and set `SANDBOX_IMAGE`.
 - Behavior checks need legacy code that compiles on .NET 10, which means pure logic without `System.Web`.
 - Files that depend on each other are merged into one migrated file. Large groups may exceed what a model can return.
+- A generated harness sees the returned value or the type of the exception. It does not see changed arguments, console output or exception messages.
 - T-SQL is analyzed with patterns, not a parser, so dynamic SQL hides dependencies.
 - `OrderRepository` in the sample is compiled but not run against PostgreSQL. That needs Npgsql in the sandbox image.
 - If two dependencies clash, the file that uses both is blamed first. The integration step then names the real conflict.
