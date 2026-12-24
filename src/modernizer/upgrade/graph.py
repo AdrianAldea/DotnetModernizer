@@ -22,7 +22,7 @@ from .assessment import Check, assess
 from .compare import blocking, expectations, find_problems, is_better, without_errors
 from .fixer import Fixer, guard
 from .legacy import Lookup
-from .repair import add_usage, ask_for_fix, change_packages, new_packages
+from .repair import add_usage, ask_for_fix, change_packages, new_packages, repeated, with_code
 from .scan import scan
 from .workspace import Snapshot, Workspace
 
@@ -133,6 +133,7 @@ class _Steps:
         _announce("verifying", attempt)
         current = await self._check(state, state["files"])
         failed, dropped = current["problems"], []
+        tried = Snapshot(self._workspace_of(), state["files"])
         if best and not _improves(current, best):
             known = Snapshot(self._workspace_of(), best["files"]).paths
             files, left_out = without_errors(best["files"], state["files"], failed, known)
@@ -140,14 +141,16 @@ class _Steps:
             if _improves(partial, best) and not _improves(best, partial):  # "as good as before" is not enough here
                 current, dropped = partial, left_out
         if best and not _improves(current, best):
-            entry = {"attempt": attempt, "event": "undone", "problems": failed}
+            entry = {"attempt": attempt, "event": "undone", "problems": with_code(failed, tried)}
             projects_changed = _project_files(best["files"]) != _project_files(state["files"])
             change, current = {"history": [entry], "restore": projects_changed}, best
         else:
             change = {"best": current, "restore": False}
             if attempt:
                 entry = {"attempt": attempt, "event": "kept", "problems": current["problems"]}
-                change["history"] = [entry | ({"dropped": dropped, "errors": failed} if dropped else {})]
+                change["history"] = [
+                    entry | ({"dropped": dropped, "errors": with_code(failed, tried)} if dropped else {})
+                ]
                 change["review"] = [note for note in state.get("unconfirmed", []) if note["file"] not in dropped]
         can_continue = current["problems"] and self._fixer and attempt < self._max_attempts
         return Command(update=change | current, goto="fix" if can_continue else "finish")
@@ -170,7 +173,8 @@ class _Steps:
         broken = {item["file"] for item in state["problems"] if item["kind"] == "error"}
         applied = guard(proposal, snapshot.read, snapshot.paths, test_files, broken)
         package_files, not_allowed = await change_packages(proposal, snapshot, self._lookup)
-        rejected = applied.rejected + not_allowed
+        same = repeated(proposal, state.get("history", []))
+        rejected = applied.rejected + not_allowed or ([same] if same else [])
         changed = {} if rejected else applied.files | package_files
         entry = {
             "attempt": attempt,

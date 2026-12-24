@@ -24,7 +24,7 @@ from modernizer.upgrade.assessment import Config, find_targets
 from modernizer.upgrade.compare import expectations, find_problems, is_better, without_errors
 from modernizer.upgrade.fixer import Edit, PackageChange, Proposal, create_fixer, guard
 from modernizer.upgrade.graph import frameworks_to_run
-from modernizer.upgrade.repair import change_packages, earlier_attempts, why_not_add
+from modernizer.upgrade.repair import change_packages, earlier_attempts, repeated, why_not_add, with_code
 from modernizer.upgrade.report import group_findings
 from modernizer.upgrade.scan import compiled_together
 from modernizer.upgrade.workspace import Snapshot, Workspace
@@ -615,6 +615,24 @@ def test_the_model_sees_what_became_of_its_edits():
     assert (rejected["edits"], rejected["reasons"]) == (edits, ["A.cs: There is no such file"])
     assert (partly["undone_edits"], partly["caused"]) == ([edits[1]], [error]), "the other edit is in the files"
     assert kept == {"attempt": 4, "explanation": "Why", "result": "kept"}
+
+
+def test_an_answer_that_already_failed_is_not_tried_again():
+    again = Proposal(explanation="Other words", read=[], edits=[Edit(file="A.cs", old="x", new="y")], packages=[])
+    edits = [edit.model_dump() for edit in again.edits]
+    history = [{"attempt": 1, "event": "proposed", "explanation": "", "edits": edits, "reasons": []}]
+    undone = {"attempt": 1, "event": "undone", "problems": []}
+    assert "attempt 1" in repeated(again, [*history, undone])
+    assert not repeated(again, [*history, undone | {"event": "kept"}])
+    assert not repeated(again.model_copy(update={"edits": []}), [*history, undone])
+
+
+def test_problems_come_with_their_line(tmp_path):
+    (tmp_path / "app").mkdir()
+    (tmp_path / "app/A.cs").write_text("class A\n{\n    int x;\n}\n")
+    snapshot = Snapshot(Workspace.create(tmp_path / "app", tmp_path / "work"), {})
+    items = [problem("e") | {"file": "A.cs", "line": 3}, problem("e") | {"file": "A.cs", "line": 99}, problem("e")]
+    assert [item.get("code_line") for item in with_code(items, snapshot)] == ["int x;", None, None]
 
 
 # --- What the AI may change

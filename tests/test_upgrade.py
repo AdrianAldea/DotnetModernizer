@@ -214,6 +214,8 @@ async def test_a_file_that_does_not_compile_does_not_cost_the_rest_of_the_fix(tm
 
     (earlier,) = fixer.requests[1]["history"]
     assert earlier["edits"][0]["new"] == broken[2] and earlier["caused"][0]["code"] == "CS0029"
+    assert "MD5 hash = 1" in earlier["caused"][0]["code_line"]
+    assert "(int)big" in fixer.requests[1]["known_breaking_changes_in_this_code"][0]["code_line"]
 
 
 def package(folder: Path, version: str) -> None:

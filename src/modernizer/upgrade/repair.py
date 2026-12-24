@@ -10,6 +10,7 @@ from pathlib import PurePosixPath
 from ..knowledge import KnowledgeBase
 from ..policy import redact
 from . import rules
+from .compare import blocking
 from .fixer import Fixer, PackageChange, Proposal
 from .legacy import Lookup
 from .workspace import SOURCE_SUFFIXES, Snapshot
@@ -26,12 +27,14 @@ async def ask_for_fix(
     fixer: Fixer, knowledge: KnowledgeBase, snapshot: Snapshot, state: dict, attempt: int
 ) -> tuple[Proposal, dict]:
     """Return the proposal and the usage. The model may ask for more files a few times before it decides."""
-    assessment, problems = state["assessment"], state["problems"]
+    assessment = state["assessment"]
+    # Obsolete APIs can wait. Together with a real defect, small models mix the two up and break both.
+    problems = blocking(state["problems"]) or state["problems"]
     request = {
         "upgrade": rules.describe_path(assessment["source"], assessment["target"]),
         "attempt": attempt,
-        "problems": problems[:30],
-        "known_breaking_changes_in_this_code": assessment["findings"][:50],
+        "problems": with_code(problems[:30], snapshot),
+        "known_breaking_changes_in_this_code": _findings(assessment["findings"][:50], snapshot),
         "notes": _notes(knowledge, problems, assessment["findings"], assessment["oldest"]),
         "files": {},
         "other_files": [path for path in sorted(snapshot.paths) if PurePosixPath(path).suffix in SOURCE_SUFFIXES][:500],
@@ -46,6 +49,35 @@ async def ask_for_fix(
         if proposal.edits or proposal.packages or not wanted or reads == MAX_READS:
             return proposal, usage
         shown, reads = [*wanted, *shown], reads + 1
+
+
+def with_code(items: list[dict], snapshot: Snapshot) -> list[dict]:
+    """Add the text of the line that each problem or finding names, because models count lines badly."""
+    result = []
+    for item in items:
+        lines = snapshot.read(item["file"]).splitlines() if item["file"] in snapshot.paths else []
+        code = "".join(lines[item["line"] - 1 : item["line"]]).strip() if item["line"] else ""
+        result.append(item | ({"code_line": redact(code)} if code else {}))
+    return result
+
+
+def _findings(findings: list[dict], snapshot: Snapshot) -> list[dict]:
+    """The scan ran before the first fix, so its line numbers belong to the original text."""
+    result = []
+    for item in with_code(findings, Snapshot(snapshot.workspace)):
+        current = redact(snapshot.read(item["file"])) if item["file"] in snapshot.paths else ""
+        is_changed = item.get("code_line", "") not in current
+        result.append(item | ({"note": "This line was changed since"} if is_changed else {}))
+    return result
+
+
+def repeated(proposal: Proposal, history: list[dict]) -> str:
+    """The reason against a proposal that already failed in this form, or an empty text."""
+    edits = [edit.model_dump() for edit in proposal.edits]
+    for entry in earlier_attempts(history):
+        if edits and not proposal.packages and entry["result"] != "kept" and edits == entry.get("edits"):
+            return f"These are the same edits as in attempt {entry['attempt']}, which failed"
+    return ""
 
 
 def earlier_attempts(history: list[dict]) -> list[dict]:
