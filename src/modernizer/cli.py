@@ -3,6 +3,7 @@
 import argparse
 import asyncio
 import json
+import signal
 import sys
 import uuid
 from pathlib import Path
@@ -30,6 +31,15 @@ def _print_plan(plan: list[dict]) -> None:
         for risk in unit["risks"]:
             print(f"       line {risk['line']}: {risk['description']}")
     print()
+
+
+def _ask_for_approval() -> bool:
+    # asyncio replaces the Ctrl+C handler and only acts on it once this blocking input() returns.
+    previous = signal.signal(signal.SIGINT, signal.default_int_handler)
+    try:
+        return input("Approve this plan? [y/N] ").strip().lower() == "y"
+    finally:
+        signal.signal(signal.SIGINT, previous)
 
 
 def _print_results(update: dict) -> None:
@@ -60,7 +70,7 @@ async def execute(settings: dict, run_id: str, *, auto_approve: bool) -> int:
                 if not auto_approve and not sys.stdin.isatty():
                     print(f"Waiting for approval. Continue with: modernizer resume {run_id} --yes")
                     return 0
-                answer = auto_approve or input("Approve this plan? [y/N] ").strip().lower() == "y"
+                answer = auto_approve or _ask_for_approval()
                 pending = Command(resume=answer)
             async for update in graph.astream(pending, config, stream_mode="updates"):
                 for node, change in update.items():

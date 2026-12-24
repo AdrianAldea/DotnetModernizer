@@ -1,5 +1,6 @@
 """The command line, up to the point where it needs the sandbox."""
 
+import signal
 import sys
 
 import pytest
@@ -50,4 +51,17 @@ def test_an_interrupted_run_says_how_to_continue(tmp_path, monkeypatch, capsys, 
 
     monkeypatch.setattr(cli, "execute", interrupted)
     assert modernizer(monkeypatch, "run", tmp_path) == 130
+    assert "Run paused. Continue with: modernizer resume" in capsys.readouterr().err
+
+
+def test_one_ctrl_c_pauses_the_run_at_the_question(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+
+    def press_ctrl_c(_):
+        signal.raise_signal(signal.SIGINT)
+        pytest.fail("the question is still waiting for an answer")
+
+    monkeypatch.setattr("builtins.input", press_ctrl_c)
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True, raising=False)
+    assert modernizer(monkeypatch, "run", cli.KNOWLEDGE.parent / "samples/legacy-orders") == 130
     assert "Run paused. Continue with: modernizer resume" in capsys.readouterr().err
