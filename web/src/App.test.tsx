@@ -238,3 +238,18 @@ test("a folder that cannot be loaded says why and keeps the path", async () => {
   expect((await screen.findByRole("alert")).textContent).toBe("No solution.");
   expect(input.value).toBe("/code/empty");
 });
+
+test("earlier runs of one project can be told apart", async () => {
+  window.location.hash = "";
+  const earlier = { kind: "upgrade", project: "Shop", model: "none", status: "finished", summary: "" };
+  const runs = [
+    { ...earlier, id: "a", target: 10, started: "2026-12-24T10:00:00+00:00" },
+    { ...earlier, id: "b", target: 8, started: "2026-12-23T10:00:00+00:00" },
+  ];
+  const overview = { projects: [], targets: [10], recommended: 10, model: "replay", sandbox: "docker", runs };
+  vi.stubGlobal("fetch", async () => new Response(JSON.stringify(overview)));
+  render(<App />);
+  expect((await screen.findByRole("link", { name: "Shop to .NET 10" })).getAttribute("href")).toBe("#a");
+  expect(screen.getByRole("link", { name: "Shop to .NET 8" })).toBeTruthy();
+  expect(screen.getByText(/23 Dec 2026/)).toBeTruthy();
+});

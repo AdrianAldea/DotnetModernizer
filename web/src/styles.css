@@ -105,8 +105,15 @@ button.primary {
 .notice-bad {
   border-color: var(--bad);
 }
+/* It stays visible, because the button that caused it can be far down the page. */
 #root > .notice {
-  margin: 1rem 1.5rem;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  margin: 0;
+  padding: 1rem 1.5rem;
+  background: var(--page);
+  border-bottom: 1px solid var(--line);
 }
 
 /* Start */

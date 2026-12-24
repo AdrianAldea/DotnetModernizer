@@ -6,6 +6,7 @@ to a newer .NET version.
 
 import uuid
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
@@ -65,6 +66,10 @@ class RunStore:
         """Newest first."""
         paths = sorted(self.home.glob("*.json"), key=lambda path: path.stat().st_mtime, reverse=True)
         return [path.stem for path in paths]
+
+    def started(self, run_id: str) -> datetime:
+        """The settings are written once, when the run is created."""
+        return datetime.fromtimestamp((self.home / f"{run_id}.json").stat().st_mtime, UTC)
 
     def lessons(self, settings: Settings) -> Path:
         """Recorded answers solve the samples, so their lessons would flatter a live model. They get their own file."""

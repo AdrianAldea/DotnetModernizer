@@ -79,7 +79,8 @@ def create_app(store: RunStore, catalog: Catalog, out: Path, options: dict, tool
             with suppress(HTTPException, ValueError, OSError):  # one broken project must not hide the others
                 run = await describe(run_id)
                 keys = ("id", "kind", "project", "model", "status", "summary")
-                runs.append({key: run[key] for key in keys})
+                more = {"target": run.get("target"), "started": store.started(run_id).isoformat()}
+                runs.append({key: run[key] for key in keys} | more)
             if len(runs) == 20:
                 break
         return {

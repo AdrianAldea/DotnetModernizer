@@ -56,6 +56,7 @@ async def test_a_run_from_start_to_report(tmp_path, fake):  # noqa: F811
         assert again.status_code == 409
         overview = (await http.get("/api/overview")).json()
         assert overview["runs"][0]["status"] == "finished"
+        assert overview["runs"][0]["target"] is None and overview["runs"][0]["started"]
 
 
 async def test_rejecting_the_plan(tmp_path, fake):  # noqa: F811
