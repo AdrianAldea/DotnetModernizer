@@ -70,7 +70,7 @@ The demo needs no API key. It plays back recorded AI answers. One of them is wro
 ## Upgrade your own solution
 
 ```bash
-uv sync --extra web --extra anthropic            # or: azure, ollama
+uv sync --extra web --extra anthropic            # or: azure, ollama (see below)
 export ANTHROPIC_API_KEY=...
 uv run modernizer upgrade ~/code/shop --to 10 --model anthropic:claude-sonnet-5-6
 ```
@@ -81,7 +81,7 @@ uv run modernizer upgrade ~/code/shop --to 10 --model anthropic:claude-sonnet-5-
 4. It builds the new version and compares it. The AI fixes what broke, up to five times.
 5. It writes `out/<run-id>/` with a report, the upgraded solution and `upgrade.patch`.
 
-Without `--model`, it does everything except the fixes and reports the open problems. That is often enough for a small upgrade.
+The model can also run on your own PC, see [local models](#local-models-with-ollama). Without `--model`, it does everything except the fixes and reports the open problems. That is often enough for a small upgrade.
 
 ### What is compared
 
@@ -151,12 +151,38 @@ Each file is rewritten, compiled and compared with the output of the legacy code
 
 `modernizer eval` measures how well a model handles 24 small rewrites with known traps. See [evals](evals/README.md).
 
+## Local models with Ollama
+
+A local model needs no key, costs nothing per call, and your code stays on your PC.
+
+```bash
+uv sync --extra web --extra ollama
+ollama pull qwen2.5-coder:7b
+uv run modernizer run samples/legacy-orders --model ollama:qwen2.5-coder:7b
+```
+
+- The name after `ollama:` is any model that `ollama list` shows. Pick the largest one that fits in your GPU memory. `upgrade` and `eval` accept it too.
+- The tool asks for a context of 16,384 tokens, because Ollama's default is often 4,096 and too small for these prompts. Set `OLLAMA_CONTEXT_LENGTH` to change it. A larger context needs more memory. Upgrades send more code than rewrites, so they may need it.
+- **Ollama on Windows, this tool in WSL:** if `curl http://localhost:11434/api/version` fails in WSL, put `networkingMode=mirrored` under `[wsl2]` in `%USERPROFILE%\.wslconfig` and run `wsl --shutdown`, or install Ollama inside WSL. For an Ollama on another address, set `OLLAMA_HOST`.
+
+The report of a live run also lists the model calls, tokens and model seconds.
+
 ## How well it works
 
 - **Upgrades without AI:** tested on [73 real sample projects](docs/real-projects.md). 63 could be built in the test environment. All 63 were upgraded to .NET 10, and 46 of them were compared, with identical output.
 - **.NET Framework:** 450 old project files from Microsoft's samples were converted. [363 of the 442 that could be tried](docs/real-projects.md#net-framework-projects) build again, and the other 79 need parts of Windows that the test environment did not have. One real library, ServiceStack.Text from 2016, was moved from .NET Framework 4.0 to .NET 10 with a two-line fix. The comparison found that its JSON changes.
 - **Breaking changes:** the notes that guide the model are [tested](tests/test_claims.py) on .NET Core 2.1 and 3.1, .NET 5 to 11, and Mono.
-- **AI fixes: not measured yet.** Everything with AI was tested with recorded answers. Results with a live model will follow here.
+- **AI fixes in upgrades: not measured yet.** They were tested with recorded answers only.
+- **AI rewrites: two first runs with a small local model**, on `samples/legacy-orders`:
+
+| `qwen3:8b` on Ollama 0.40, up to 3 attempts per file | Run 1 | Run 2 |
+|---|---|---|
+| Files passed | 3 of 6 | 4 of 6 |
+| Passed on the first attempt | 2 | 2 |
+| Input / output tokens | 18,277 / 187,686 | 15,876 / 18,284 |
+| Duration | 58.6 min | 6.2 min |
+
+Two runs on one small sample do not measure the model. They used an earlier version of this tool, with other prompts and without a limit for the length of an answer, which probably explains the tokens of run 1. The durations are not reliable, because another program used Ollama at the same time (Windows 11, AMD RX 7900 XT with 20 GB).
 
 ## Commands
 

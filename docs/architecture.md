@@ -15,7 +15,7 @@ Two workflows share the same tools, checkpoints, sandbox and web app. [Upgrade](
 | `upgrade/fixer.py` | Asks the model for fixes and checks them before they are used |
 | `upgrade/workspace.py` | Private copy of the solution, patch, encodings and line endings |
 | `graph.py`, `planner.py`, `project.py` | The rewrite workflow, its order and its input |
-| `models.py` | Recorded and live models |
+| `models.py` | Recorded and live models, including local ones with Ollama |
 | `knowledge.py`, `knowledge/` | Retrieval over notes and learned lessons |
 | `policy.py` | Guardrails for what is sent out and what comes back |
 | `servers/analysis.py`, `servers/analyzer/` | MCP server with a Roslyn analyzer written in C# |
@@ -119,6 +119,7 @@ The report never says just "passed". It states the evidence.
 | `executed` | The SQL ran on PostgreSQL and passed its assertions |
 | `applied` | PostgreSQL accepts the SQL. Its results were not tested |
 | `compiled` | It compiles. Behavior was not tested |
+| `answer` (failures only) | The model gave no usable answer: not the requested JSON, or cut off. This is a failed attempt |
 | `not executed` | No database was available, so the unit is marked `needs_review` |
 
 ## Pattern map

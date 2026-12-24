@@ -12,7 +12,7 @@ from typing import Protocol
 
 from pydantic import BaseModel, Field
 
-from ..models import Usage, ask, create_model
+from ..models import AnswerError, Usage, ask
 from .frameworks import label
 from .workspace import SOURCE_SUFFIXES
 
@@ -74,18 +74,20 @@ class LiveFixer:
         self._system = SYSTEM.format(source=label(source), target=label(target))
 
     async def propose(self, request: dict) -> tuple[Proposal, Usage]:
-        proposal, usage = await ask(self._model, Proposal, self._system, json.dumps(request, indent=1))
-        # An unusable answer becomes an empty proposal, which costs one attempt.
-        return proposal or Proposal(explanation="The answer could not be parsed", read=[], edits=[], packages=[]), usage
+        try:
+            return await ask(self._model, Proposal, self._system, json.dumps(request, indent=1))
+        except AnswerError as error:  # it becomes an empty proposal, which costs one attempt
+            return Proposal(explanation=str(error), read=[], edits=[], packages=[]), error.usage
 
 
-def create_fixer(name: str, project: Path, source: float, target: int) -> Fixer:
-    if name == "replay":
+def create_fixer(model, project: Path, source: float, target: int) -> Fixer:
+    """`model` is the live model. It is None for recorded answers."""
+    if model is None:
         directory = recorded_answers(project, source, target)
         if not directory.is_dir():
             raise ValueError("There are no recorded answers for this upgrade. Use --model none or a live model.")
         return RecordedFixer(directory)
-    return LiveFixer(create_model(name), source, target)
+    return LiveFixer(model, source, target)
 
 
 class LazyFixer:

@@ -10,7 +10,8 @@ LangGraph workflow, two MCP servers, retrieval, reflection, approval, checkpoint
 - [x] SQL as a restricted role in a temporary database
 - [x] xUnit characterization tests from the recorded legacy output
 - [x] Tokens, API retries, hidden connection string passwords
-- [ ] Run a live model on the sample. Needs an API key
+- [x] Local models with Ollama, so a live run needs no key
+- [ ] Run a live model on the sample and publish the pass rate. The first two runs with `qwen3:8b` are in the README; they were made before the answer limit and before this version
 
 ## Phase 3: version upgrades (done, except live results)
 - [x] .NET Framework 4.x, .NET Core 1.0 to 3.1 and .NET 5 to 10 as source, .NET 8 to 11 as target

@@ -25,7 +25,7 @@ jobs:
         with:
           dotnet-version: 10.0.x
       - uses: astral-sh/setup-uv@v5
-      - run: uv sync --locked --extra anthropic --extra web
+      - run: uv sync --locked --extra anthropic --extra web --extra ollama
       - run: for version in 2.1 3.1 5.0 6.0 7.0 8.0 9.0 10.0 11.0; do docker pull --quiet "mcr.microsoft.com/dotnet/sdk:$version"; done
       - run: docker build --tag modernizer-framework docker/framework
       - run: uv run ruff check .

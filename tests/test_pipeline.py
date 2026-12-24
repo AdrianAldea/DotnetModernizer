@@ -207,7 +207,7 @@ async def test_live_generator_works_with_the_anthropic_client(tmp_path, sandbox,
     summary = report(state, tmp_path / "out", model="anthropic:claude-sonnet-5-6")
     assert summary["input_tokens"] == 100 * len(requests)
     assert summary["passed_after_reflection"] == 3
-    assert state["results"]["Models.cs"]["history"][0]["failure"] == "The file is empty", "unparsable answer"
+    assert state["results"]["Models.cs"]["history"][0]["failure"] == "The model's answer was not the requested JSON"
     assert "Author's notes: Kept the legacy behavior" in (tmp_path / "out/report.md").read_text()
 
 

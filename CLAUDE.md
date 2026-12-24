@@ -7,7 +7,7 @@ The owner is a senior .NET developer who is new to Python. Explain Python idioms
 Read `docs/architecture.md` before changing the workflow and `docs/roadmap.md` before starting new work.
 
 ## Commands (run in WSL)
-- `uv sync --extra web --extra anthropic`: install
+- `uv sync --extra web --extra anthropic --extra ollama`: install
 - `docker compose up -d` and `docker pull mcr.microsoft.com/dotnet/sdk:10.0`: prepare the sandbox
 - `export SANDBOX_DATABASE_URL=postgresql://postgres:postgres@localhost:5433/postgres`
 - `uv run modernizer upgrade samples/net6-warehouse`: upgrade demo, no API key needed. Pull the 6.0 image first
@@ -39,4 +39,4 @@ Read `docs/architecture.md` before changing the workflow and `docs/roadmap.md` b
 - Record design decisions in `docs/adr/`, and update the roadmap when an item is done.
 
 ## Current state
-Both workflows, the web app and the benchmark work. No live model has been used yet. See the open items in `docs/roadmap.md`.
+Both workflows, the web app and the benchmark work. Only rewrites were tried with a live model, a local one, before the workflows were combined (see the README). See the open items in `docs/roadmap.md`.

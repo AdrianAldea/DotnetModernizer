@@ -54,7 +54,7 @@ class Config(BaseModel):
     checks: list[Check] = []
 
 
-def _add_tokens(left: dict, right: dict) -> dict:
+def _add_usage(left: dict, right: dict) -> dict:
     return {key: left.get(key, 0) + right.get(key, 0) for key in left | right}
 
 
@@ -70,7 +70,7 @@ class State(TypedDict, total=False):
     attempt: int
     history: Annotated[list[dict], operator.add]
     review: Annotated[list[dict], operator.add]
-    usage: Annotated[dict[str, int], _add_tokens]
+    usage: Annotated[dict[str, float], _add_usage]
     remaining: list[dict]
     outcome: str  # upgraded, incomplete or baseline_failed
 
@@ -351,7 +351,7 @@ def build_graph(
                 "history": [entry for entry in state.get("history", []) if entry["attempt"] > 0],
             }
             proposal, used = await fixer.propose(request, assessment["source"])
-            usage = _add_tokens(usage, used.model_dump())
+            usage = _add_usage(usage, used.model_dump())
             wanted = [path for path in proposal.read if path in known and path not in shown]
             if proposal.edits or proposal.packages or not wanted or reads == MAX_READS:
                 break

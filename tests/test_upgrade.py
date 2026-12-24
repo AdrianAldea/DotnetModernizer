@@ -178,7 +178,7 @@ async def test_bad_proposals_are_refused_or_undone(tmp_path, sdks):
     assert events == [(1, "rejected"), (2, "proposed"), (2, "undone"), (3, "proposed"), (3, "kept")]
     assert state["outcome"] == "upgraded"
     assert "Helper.cs" not in state["files"], "the harmful change was undone"
-    assert state["usage"] == {"input_tokens": 40, "output_tokens": 4}
+    assert (state["usage"]["input_tokens"], state["usage"]["output_tokens"]) == (40, 4)
     assert any("1 of 3 lines change with every run" in text for text in state["baseline"]["unstable"])
 
     first, *_, last = fixer.requests

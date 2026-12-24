@@ -2,16 +2,17 @@ import json
 from pathlib import Path
 
 import pytest
+from langchain_core.messages import AIMessage
 
 from modernizer import cli
 from modernizer.evals import interval, load_cases
 from modernizer.graph import build_unit_graph
 from modernizer.knowledge import KnowledgeBase
-from modernizer.models import Candidate, LiveGenerator, Usage
+from modernizer.models import AnswerError, Candidate, LiveGenerator, Reflection, Usage, create_model
 from modernizer.planner import build_plan, ready_units, upstream
 from modernizer.policy import redact, violations
 from modernizer.project import Project, decode, initialize
-from modernizer.report import evidence
+from modernizer.report import evidence, metrics
 from modernizer.runs import RunStore, Settings
 from modernizer.servers.analysis import analyze_tsql
 
@@ -252,17 +253,106 @@ def test_lessons_survive_a_restart_without_duplicates(tmp_path):
     assert KnowledgeBase(ROOT / "knowledge", file).search("frobnicate")[0].source == "lesson:A.cs"
 
 
-async def test_unparsable_answer_becomes_an_empty_candidate():
-    class Model:
-        def with_structured_output(self, schema, method, include_raw):
-            return self
+class FakeModel:
+    """Stands in for a LangChain chat model and gives the same reply to every call."""
 
+    def __init__(self, parsed, context=None, input_tokens=100, **metadata):
+        usage = {"input_tokens": input_tokens, "output_tokens": 20, "total_tokens": 0}
+        raw = AIMessage(content="", usage_metadata=usage, response_metadata=metadata)
+        self.reply = {"raw": raw, "parsed": parsed, "parsing_error": None}
+        self.num_ctx = context
+        self.messages = []
+
+    def with_structured_output(self, schema, method, include_raw):
+        assert method == "json_schema" and include_raw
+        return self
+
+    async def ainvoke(self, messages):
+        self.messages = messages
+        return self.reply
+
+
+async def test_live_generator_sends_the_request_as_data_and_reports_usage():
+    request = {"unit": {"kind": "sql"}}
+    model = FakeModel(Candidate(code="SELECT 1;"))
+    candidate, usage = await LiveGenerator(model, "Orders").migrate(request)
+    assert candidate.code == "SELECT 1;"
+    assert (usage.calls, usage.input_tokens, usage.output_tokens) == (1, 100, 20)
+    assert json.loads(model.messages[1][1]) == request
+
+    reflection, _ = await LiveGenerator(FakeModel(Reflection(lesson="Because")), "Orders").reflect(request)
+    assert reflection.lesson == "Because"
+
+
+@pytest.mark.parametrize(
+    ("model", "message"),
+    [
+        (FakeModel(None), "not the requested JSON"),
+        (FakeModel(None, done_reason="length"), "cut off"),
+        (FakeModel(None, stop_reason="max_tokens"), "cut off"),
+        (FakeModel(Candidate(code="SELECT 1;"), 1000, input_tokens=990), "did not fit in the context of 1000 tokens"),
+    ],
+)
+async def test_an_unusable_answer_is_an_error_that_keeps_its_usage(model, message):
+    with pytest.raises(AnswerError, match=message) as raised:
+        await LiveGenerator(model, "Orders").migrate({"unit": {"kind": "sql"}})
+    assert raised.value.usage.output_tokens == 20
+
+
+async def test_a_prompt_that_ollama_refuses_as_too_long_is_an_unusable_answer():
+    class Refusing(FakeModel):
         async def ainvoke(self, messages):
-            return {"raw": object(), "parsed": None, "parsing_error": ValueError("bad JSON")}
+            raise RuntimeError("request (3016 tokens) exceeds the available context size (1024 tokens)")
 
-    generator = LiveGenerator(Model(), "Orders")
-    candidate, _ = await generator.migrate({"unit": {"kind": "sql"}})
-    assert violations("sql", candidate.code) == ["The file is empty"]
+    with pytest.raises(AnswerError, match="OLLAMA_CONTEXT_LENGTH") as raised:
+        await LiveGenerator(Refusing(None, 1024), "Orders").migrate({"unit": {"kind": "sql"}})
+    assert raised.value.usage.calls == 1
+
+
+async def test_an_unusable_answer_is_a_failed_attempt_and_not_a_crash(tmp_path):
+    class Generator:
+        async def migrate(self, request):
+            raise AnswerError("not the requested JSON", Usage(calls=1, seconds=2, input_tokens=10, output_tokens=5))
+
+    (tmp_path / "a.sql").write_text("SELECT 1")
+    (tmp_path / "modernizer.json").write_text('{"name": "x", "root_namespace": "X"}')
+    graph = build_unit_graph(Project.load(tmp_path), None, Generator(), KnowledgeBase(None, tmp_path / "lessons"), 2)
+    unit = {"id": "a.sql", "kind": "sql", "sources": ["a.sql"], "paths": ["a.sql"], "target": "a.sql", "risks": []}
+    results = (await graph.ainvoke({"unit": unit, "dependencies": {}}))["results"]
+    result = results["a.sql"]
+    assert (result["status"], result["level"], result["attempts"]) == ("escalated", "answer", 2)
+    assert len(result["history"]) == 2
+    assert evidence(result) == "The model gave no usable answer"
+    summary = metrics(results)
+    assert (summary["model_calls"], summary["input_tokens"], summary["model_seconds"]) == (2, 20, 4.0)
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "lots"])
+def test_a_wrong_ollama_context_is_explained(monkeypatch, value):
+    pytest.importorskip("langchain_ollama")
+    monkeypatch.setenv("OLLAMA_CONTEXT_LENGTH", value)
+    with pytest.raises(ValueError, match="must be a positive number"):
+        create_model("ollama:any")
+
+
+def test_ollama_answers_have_a_length_limit(monkeypatch):
+    pytest.importorskip("langchain_ollama")
+    monkeypatch.setattr("langchain.chat_models.init_chat_model", lambda name, **settings: settings)
+    monkeypatch.setenv("OLLAMA_CONTEXT_LENGTH", "8000")
+    options = create_model("ollama:any")
+    assert (options["num_ctx"], options["num_predict"]) == (8000, 4000)
+
+
+@pytest.mark.parametrize("command", ["run", "upgrade"])
+def test_an_unreachable_ollama_is_reported_before_anything_runs(command, tmp_path, monkeypatch, capsys):
+    pytest.importorskip("langchain_ollama")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("OLLAMA_HOST", "http://127.0.0.1:9")
+    sample = ROOT / "samples" / ("legacy-orders" if command == "run" else "net6-warehouse")
+    monkeypatch.setattr("sys.argv", ["modernizer", command, str(sample), "--model", "ollama:any"])
+    with pytest.raises(SystemExit):
+        cli.main()
+    assert "Ollama cannot use 'any'" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(

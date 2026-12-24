@@ -16,7 +16,7 @@ from pydantic import BaseModel
 from . import graph as migration
 from . import report as migration_report
 from .knowledge import KnowledgeBase
-from .models import create_generator
+from .models import create_generator, create_model
 from .project import Project
 from .tools import Toolbox, ToolError
 from .upgrade import graph as upgrade
@@ -98,13 +98,16 @@ def _upgrade_graph(settings: Settings, store: RunStore, run_id: str, tools, save
     def is_relevant(note: str) -> bool:
         return note.startswith("since: ") and float(note.split()[1]) <= settings.target
 
+    fixer = None
+    if tools and settings.model != "none":
+        # Created here and not when it is first needed, so a wrong name fails before the plan is approved.
+        model = None if settings.model == "replay" else create_model(settings.model)
+        fixer = upgrade.LazyFixer(lambda source: create_fixer(model, settings.project, source, settings.target))
     knowledge = KnowledgeBase(KNOWLEDGE / "upgrade", store.lessons(settings), is_relevant)
     return upgrade.build_graph(
         lambda: store.workspace(run_id, settings),
         tools,
-        upgrade.LazyFixer(lambda source: create_fixer(settings.model, settings.project, source, settings.target))
-        if tools and settings.model != "none"
-        else None,
+        fixer,
         knowledge,
         target=settings.target,
         extra_checks=settings.checks,

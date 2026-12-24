@@ -19,6 +19,7 @@ _REJECTION = {
     "applied": "Rejected: PostgreSQL does not accept it",
     "compiled": "Rejected: does not compile",
     "policy": "Rejected by policy rules",
+    "answer": "The model gave no usable answer",
 }
 
 
@@ -88,7 +89,7 @@ public sealed class CharacterizationTests
 def metrics(results: dict[str, dict]) -> dict:
     passed = [result for result in results.values() if result["status"] == "passed"]
     usage = [result.get("usage", {}) for result in results.values()]
-    return {
+    summary = {
         "units": len(results),
         "passed": len(passed),
         "passed_first_attempt": sum(result["attempts"] == 1 for result in passed),
@@ -99,6 +100,11 @@ def metrics(results: dict[str, dict]) -> dict:
         "input_tokens": sum(item.get("input_tokens", 0) for item in usage),
         "output_tokens": sum(item.get("output_tokens", 0) for item in usage),
     }
+    if calls := sum(item.get("calls", 0) for item in usage):  # recorded answers have none
+        summary["model_calls"] = calls
+        # Calls can overlap, so this can be more than the duration of the run.
+        summary["model_seconds"] = round(sum(item["seconds"] for item in usage if item), 1)
+    return summary
 
 
 def _write(path: Path, content: str) -> None:
