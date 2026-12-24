@@ -11,6 +11,7 @@ LangGraph workflow, two MCP servers, retrieval, reflection, approval, checkpoint
 - [x] xUnit characterization tests from the recorded legacy output, and a list of inputs instead of a hand-written harness
 - [x] Tokens, API retries, hidden connection string passwords
 - [x] Local models with Ollama, so a live run needs no key
+- [x] Choose a local model in the web app
 - [ ] Run a live model on the sample and publish the pass rate. The first two runs with `qwen3:8b` are in the README; they were made before the answer limit and before this version
 
 ## Phase 3: version upgrades (done, except live results)

@@ -8,4 +8,4 @@
 
 **Alternatives.** Uploading the solution works without paths, but copies thousands of files and loses the folder that the patch is for. A native folder dialog needs a desktop, which WSL and containers do not have.
 
-**Consequences.** The page can choose a folder now, but still not the model or the sandbox. Another user of the same computer could open the app and read projects below the root, so choose a small root on a shared computer. Removing a project from the list hides its runs and deletes nothing. A project that is named on the command line can be removed too, and comes back with the next start.
+**Consequences.** The page can choose a folder now, but still not the model or the sandbox. [ADR 16](0016-choose-a-local-model-in-the-web-app.md) later allowed local models. Another user of the same computer could open the app and read projects below the root, so choose a small root on a shared computer. Removing a project from the list hides its runs and deletes nothing. A project that is named on the command line can be removed too, and comes back with the next start.

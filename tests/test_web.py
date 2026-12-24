@@ -186,3 +186,36 @@ async def test_a_broken_project_does_not_hide_the_others(tmp_path, fake):  # noq
         overview = await http.get("/api/overview")
         assert overview.status_code == 200
         assert run_id not in [run["id"] for run in overview.json()["runs"]]
+
+
+async def test_new_runs_use_the_model_chosen_in_the_page(tmp_path, monkeypatch):
+    monkeypatch.setattr("modernizer.model_choice.installed_models", lambda: ["ollama:qwen3:8b"])
+
+    class Unavailable:
+        async def __aenter__(self):
+            raise ToolError("not needed here")
+
+        async def __aexit__(self, *error):
+            return None
+
+    projects = {"legacy-orders": "migration", "net6-warehouse": "upgrade"}
+    async with client(tmp_path, None, toolbox=lambda *arguments: Unavailable(), root=SAMPLE.parent) as http:
+        await http.post("/api/projects", json={"path": str(SAMPLE.parent / "net6-warehouse")})
+
+        async def model_of_new_run(project):
+            run_id = (await http.post("/api/runs", json={"project": project})).json()["id"]
+            await until(http, run_id, "failed")
+            return RunStore(tmp_path / "home").load(run_id).model
+
+        assert (await http.get("/api/model")).json() == {
+            "current": "replay",
+            "default": "replay",
+            "installed": ["ollama:qwen3:8b"],
+            "problem": "",
+        }
+        assert [await model_of_new_run(project) for project in projects] == ["replay", "replay"]
+        refused = await http.put("/api/model", json={"name": "anthropic:claude-sonnet-5-6"})
+        assert refused.status_code == 422 and "not a local model" in refused.json()["detail"]
+        assert (await http.put("/api/model", json={"name": "ollama:qwen3:8b"})).status_code == 200
+        assert (await http.get("/api/overview")).json()["model"] == "ollama:qwen3:8b"
+        assert [await model_of_new_run(project) for project in projects] == ["ollama:qwen3:8b"] * 2

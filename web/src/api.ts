@@ -157,6 +157,17 @@ export interface Overview {
   runs: EarlierRun[];
 }
 
+export interface ModelChoice {
+  /** For new runs */
+  current: string;
+  /** From the command line */
+  default: string;
+  /** Local models in Ollama */
+  installed: string[];
+  /** Why there are no local models */
+  problem: string;
+}
+
 async function request<T>(path: string, body?: unknown, method = body === undefined ? "GET" : "POST"): Promise<T> {
   let response: Response;
   try {
@@ -182,6 +193,8 @@ export const api = {
   folders: (path: string) => request<FolderList>(`folders?path=${encodeURIComponent(path)}`),
   load: (path: string) => request<{ name: string }>("projects", { path }),
   remove: (name: string) => request<{ name: string }>(`projects/${encodeURIComponent(name)}`, undefined, "DELETE"),
+  models: () => request<ModelChoice>("model"),
+  chooseModel: (name: string) => request<{ name: string }>("model", { name }, "PUT"),
   start: (project: string, target: number) => request<{ id: string }>("runs", { project, target }),
   decide: (id: string, approved: boolean) => request<{ id: string }>(`runs/${id}/decision`, { approved }),
   resume: (id: string) => request<{ id: string }>(`runs/${id}/continue`, {}),
