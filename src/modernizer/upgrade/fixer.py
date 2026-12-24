@@ -26,6 +26,8 @@ output or tests is a defect.
 - `edits` replace `old` with `new` in one file. `old` must appear exactly once in the file, with the same \
 whitespace. To create a file, use an empty `old`.
 - If you need to see a file that is not shown, put its path in `read` and leave `edits` empty.
+- `history` lists your earlier attempts. Undone edits are not in the files. `caused` is what went wrong with \
+them, with line numbers of the edited file. Do not repeat such an edit: correct it.
 - `packages` changes the version of a package that the solution already uses. It can also add a package from \
 Microsoft that replaces a part of the old version. Then `project` names the project file that needs it.
 - `explanation` states the cause and the fix in at most three sentences.

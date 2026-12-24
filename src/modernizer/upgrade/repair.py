@@ -36,7 +36,7 @@ async def ask_for_fix(
         "files": {},
         "other_files": [path for path in sorted(snapshot.paths) if PurePosixPath(path).suffix in SOURCE_SUFFIXES][:500],
         "packages": sorted({f"{item.id} {item.version}" for item in rules.packages(snapshot.texts(rules.is_msbuild))}),
-        "history": [entry for entry in state.get("history", []) if entry["attempt"] > 0],
+        "history": earlier_attempts(state.get("history", [])),
     }
     shown, usage, reads = _files_to_show(problems, assessment["findings"], snapshot.paths), {}, 0
     while True:
@@ -46,6 +46,32 @@ async def ask_for_fix(
         if proposal.edits or proposal.packages or not wanted or reads == MAX_READS:
             return proposal, usage
         shown, reads = [*wanted, *shown], reads + 1
+
+
+def earlier_attempts(history: list[dict]) -> list[dict]:
+    """What became of each attempt. Edits that are not in the files any more are shown, so that they can be corrected.
+
+    Without them, the line numbers of the errors point into text that the model never sees.
+    """
+    results = {entry["attempt"]: entry for entry in history if entry["event"] in ("kept", "undone")}
+    attempts = []
+    for entry in history:
+        if entry["event"] not in ("proposed", "rejected"):
+            continue
+        result, edits = results.get(entry["attempt"], {}), entry.get("edits", [])
+        shown = {"attempt": entry["attempt"], "explanation": entry["explanation"]}
+        if entry["reasons"]:
+            shown |= {"result": "rejected, no edit is in the files", "reasons": entry["reasons"], "edits": edits}
+        elif result.get("event") == "undone":
+            shown |= {"result": "undone, no edit is in the files", "edits": edits, "caused": result["problems"][:10]}
+        elif dropped := result.get("dropped"):
+            undone = [edit for edit in edits if PurePosixPath(edit["file"]).as_posix() in dropped]
+            shown |= {"result": f"kept, but undone in {', '.join(dropped)}", "undone_edits": undone}
+            shown["caused"] = result["errors"][:10]
+        else:
+            shown["result"] = "kept"
+        attempts.append(shown)
+    return attempts
 
 
 async def change_packages(proposal: Proposal, snapshot: Snapshot, lookup: Lookup) -> tuple[dict[str, str], list[str]]:

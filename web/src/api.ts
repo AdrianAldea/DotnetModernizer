@@ -98,6 +98,9 @@ export interface HistoryEntry {
   edited?: string[];
   reasons?: string[];
   problems?: Problem[];
+  /** Files whose change was undone because of `errors`, while the rest of the attempt was kept */
+  dropped?: string[];
+  errors?: Problem[];
 }
 
 export interface ChangedFile {

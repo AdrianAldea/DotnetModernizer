@@ -3,6 +3,7 @@
 import re
 
 from .frameworks import FRAMEWORK, moniker, sdk_tag
+from .rules import is_relevant
 
 # NU1701 says that a package was made for .NET Framework, so it may fail when it is used.
 _OBSOLETE = ("SYSLIB", "ASPDEPR", "EXTOBSOLETE", "NU1701")
@@ -184,3 +185,20 @@ def is_better(new: list[dict], new_built: bool, old: list[dict], old_built: bool
         return sum(item["count"] for item in blocking(problems)), len(problems)
 
     return size(new) <= size(old)
+
+
+def without_errors(
+    before: dict[str, str | None], after: dict[str, str | None], problems: list[dict], known: set[str]
+) -> tuple[dict[str, str | None], list[str]]:
+    """Take back the changed files that do not compile, so that one bad edit does not cost the good ones.
+
+    Return the files without them, and their names. No names mean that there is nothing to separate: the errors
+    are elsewhere too, every changed file has one, or the change also needs a new file or a package.
+    `known` are the files that existed before the change.
+    """
+    changed = {path for path, text in after.items() if text != before.get(path)}
+    broken = {item["file"] for item in problems if item["kind"] == "error"}
+    if not broken or not broken < changed or any(path not in known or is_relevant(path) for path in changed):
+        return before, []
+    restored = {path: before[path] for path in broken if path in before}
+    return {path: text for path, text in after.items() if path not in broken} | restored, sorted(broken)

@@ -124,6 +124,14 @@ def _problem(item: dict) -> str:
     return f"{_place(item)}{code}{item['message']}".replace("\n", "\n  ")
 
 
+def _build_errors(result: dict | None) -> list[dict]:
+    """The errors of a change that was undone, completely or in some files."""
+    if not result:
+        return []
+    failed = result["problems"] if result["event"] == "undone" else result.get("errors", [])
+    return [item for item in failed if item["kind"] == "error"]
+
+
 def _code_changes(history: list[dict]) -> list[str]:
     results = {entry["attempt"]: entry for entry in history if entry["event"] in ("kept", "undone")}
     lines = []
@@ -134,7 +142,13 @@ def _code_changes(history: list[dict]) -> list[str]:
         if entry["event"] == "rejected" or entry["reasons"]:
             verdict = "Rejected before it was tried: " + "; ".join(entry["reasons"])
         elif result and result["event"] == "undone":
-            verdict = "Undone, because it did not improve the result"
+            has_errors = any(item["kind"] == "error" for item in result["problems"])
+            verdict = f"Undone, because it {'did not build' if has_errors else 'did not improve the result'}"
+        elif result and result.get("dropped"):
+            names = ", ".join(f"`{path}`" for path in result["dropped"])
+            verdict = (
+                f"Kept without the change in {names}, which did not build. Problems left: {len(result['problems'])}"
+            )
         elif result and result["problems"]:
             verdict = f"Kept. Problems left: {len(result['problems'])}"
         else:
@@ -142,4 +156,6 @@ def _code_changes(history: list[dict]) -> list[str]:
         lines += ["", f"### Attempt {entry['attempt']}", "", entry["explanation"], "", f"{verdict}."]
         if entry["edited"]:
             lines += ["", "Files: " + ", ".join(f"`{path}`" for path in entry["edited"])]
+        if errors := _build_errors(result):
+            lines += ["", "Build errors:", "", *(f"- {_problem(item)}" for item in errors)]
     return ["", "## Code changes", *lines] if lines else []

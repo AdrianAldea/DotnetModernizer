@@ -127,20 +127,30 @@ function Attempts({ history }: { history: HistoryEntry[] }) {
     const result = history.find((other) => other.attempt === entry.attempt && other.problems);
     const left = result?.problems?.length ?? 0;
     const isGood = result?.event === "kept";
+    const dropped = result?.dropped?.join(", ");
+    const kept = dropped ? `Kept without the change in ${dropped}, which did not build` : "Kept";
     const verdict = entry.reasons?.length
       ? `Rejected before it was tried. ${entry.reasons.join(". ")}`
       : result?.event === "undone"
-        ? "Undone, because it did not improve the result"
+        ? result.problems!.some((problem) => problem.kind === "error")
+          ? "Undone, because it did not build"
+          : "Undone, because it did not improve the result"
         : result
           ? left
-            ? `Kept, with ${count(left, "problem")} left`
-            : "Kept, and no problems are left"
+            ? `${kept}, with ${count(left, "problem")} left`
+            : `${kept}, and no problems are left`
           : "Being checked";
     return (
       <section className={isGood ? "attempt attempt-kept" : "attempt"} key={entry.attempt}>
         <h3>Attempt {entry.attempt}</h3>
         <p>{entry.explanation}</p>
         <p className="quiet">{verdict}.</p>
+        {result?.errors && (
+          <details>
+            <summary>Show the build errors</summary>
+            <Problems items={result.errors} />
+          </details>
+        )}
         {left > 0 && (
           <details>
             <summary>Show what was still wrong</summary>

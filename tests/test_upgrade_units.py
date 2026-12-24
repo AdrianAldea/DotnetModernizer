@@ -21,10 +21,10 @@ from modernizer.servers.solution import (
 )
 from modernizer.upgrade import compare, frameworks, nuget, rules
 from modernizer.upgrade.assessment import Config, find_targets
-from modernizer.upgrade.compare import expectations, find_problems, is_better
+from modernizer.upgrade.compare import expectations, find_problems, is_better, without_errors
 from modernizer.upgrade.fixer import Edit, PackageChange, Proposal, create_fixer, guard
 from modernizer.upgrade.graph import frameworks_to_run
-from modernizer.upgrade.repair import change_packages, why_not_add
+from modernizer.upgrade.repair import change_packages, earlier_attempts, why_not_add
 from modernizer.upgrade.report import group_findings
 from modernizer.upgrade.scan import compiled_together
 from modernizer.upgrade.workspace import Snapshot, Workspace
@@ -568,6 +568,53 @@ def test_when_a_change_is_kept():
     assert not is_better([error, problem("e2", "error")], False, [error], False)
     assert not is_better([problem("x", count=3)], True, [problem("x", count=2)], True)
     assert is_better([], True, [problem("x", "obsolete")], True)
+
+
+def test_only_files_that_do_not_compile_are_taken_back():
+    before = {"App.csproj": "new", "B.cs": "b1"}
+    after = before | {"A.cs": "a2", "B.cs": "b2", "C.cs": "c2"}
+    known = {"App.csproj", "A.cs", "B.cs", "C.cs", "D.cs"}
+
+    def error(file):
+        return problem("e", "error") | {"file": file}
+
+    assert without_errors(before, after, [error("B.cs"), error("B.cs")], known) == (after | {"B.cs": "b1"}, ["B.cs"])
+    files, left_out = without_errors(before, after, [error("C.cs")], known)
+    assert (files, left_out) == ({"App.csproj": "new", "A.cs": "a2", "B.cs": "b2"}, ["C.cs"])
+
+    inseparable = {
+        "it builds, but behaves differently": (after, [problem("x")]),
+        "an error in a file that was not changed": (after, [error("B.cs"), error("D.cs")]),
+        "an error without a file": (after, [error("")]),
+        "every changed file has an error": (after, [error("A.cs"), error("B.cs"), error("C.cs")]),
+        "a new file": (after | {"New.cs": "n"}, [error("B.cs")]),
+        "a package": (after | {"App.csproj": "newer"}, [error("B.cs")]),
+    }
+    for reason, (files, problems) in inseparable.items():
+        assert without_errors(before, files, problems, known) == (before, []), reason
+
+
+def test_the_model_sees_what_became_of_its_edits():
+    edits = [{"file": file, "old": "x", "new": "y"} for file in ("A.cs", "./B.cs")]
+    error = problem("; expected", "error") | {"file": "B.cs"}
+
+    def proposed(attempt, event="proposed", reasons=()):
+        return {"attempt": attempt, "event": event, "explanation": "Why", "edits": edits, "reasons": list(reasons)}
+
+    history = [
+        proposed(1),
+        {"attempt": 1, "event": "undone", "problems": [error]},
+        proposed(2, "rejected", ["A.cs: There is no such file"]),
+        proposed(3),
+        {"attempt": 3, "event": "kept", "problems": [], "dropped": ["B.cs"], "errors": [error]},
+        proposed(4),
+        {"attempt": 4, "event": "kept", "problems": []},
+    ]
+    undone, rejected, partly, kept = earlier_attempts(history)
+    assert (undone["edits"], undone["caused"]) == (edits, [error])
+    assert (rejected["edits"], rejected["reasons"]) == (edits, ["A.cs: There is no such file"])
+    assert (partly["undone_edits"], partly["caused"]) == ([edits[1]], [error]), "the other edit is in the files"
+    assert kept == {"attempt": 4, "explanation": "Why", "result": "kept"}
 
 
 # --- What the AI may change
