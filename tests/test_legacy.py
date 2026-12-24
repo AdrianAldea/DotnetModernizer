@@ -220,6 +220,15 @@ def test_build_steps_and_imports():
     assert any("Other.targets was removed" in note for note in project.notes)
 
 
+@pytest.mark.parametrize(("when", "is_noted"), [("OnBuildSuccess", False), ("Always", True), ("OnOutputUpdated", True)])
+def test_a_lost_condition_of_a_build_event_is_noted(when, is_noted):
+    event = f"<PostBuildEvent>x</PostBuildEvent><RunPostBuildEvent>{when}</RunPostBuildEvent>"
+    body = f"<PropertyGroup>{event}</PropertyGroup>"
+    project = convert({"src/App/App.csproj": old_project(body)})
+    assert "RunPostBuildEvent" not in project.write(["net10.0"], {})
+    assert any(f"the setting {when}" in note for note in project.notes) == is_noted
+
+
 def test_desktop_projects():
     body = '<ItemGroup><Reference Include="System.Windows.Forms" /><Reference Include="WindowsBase" /></ItemGroup>'
     project = convert({"src/App/App.csproj": old_project(body, "<OutputType>WinExe</OutputType>")})

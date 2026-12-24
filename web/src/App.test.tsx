@@ -84,7 +84,13 @@ test("a compiled file is not presented as verified", async () => {
 });
 
 test("a rejected attempt shows the failure, the lesson and the correction", async () => {
-  const failed = { attempt: 1, level: "behavior", failure: "60.12 | 60.13", lesson: "Round to even.", code: "AwayFromZero" };
+  const failed = {
+    attempt: 1,
+    level: "behavior",
+    failure: "60.12 | 60.13",
+    lesson: "Round to even.",
+    code: "AwayFromZero",
+  };
   server = run({
     status: "finished",
     units: [unit({ status: "passed", level: "behavior", code: "ToEven", attempts: 2, history: [failed] })],

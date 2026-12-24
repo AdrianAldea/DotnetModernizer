@@ -21,7 +21,8 @@ from .project import Project
 from .tools import Toolbox, ToolError
 from .upgrade import graph as upgrade
 from .upgrade import report as upgrade_report
-from .upgrade.fixer import create_fixer
+from .upgrade.assessment import Check
+from .upgrade.fixer import LazyFixer, create_fixer
 from .upgrade.workspace import Workspace
 
 REPOSITORY = Path(__file__).resolve().parents[2]
@@ -36,7 +37,7 @@ class Settings(BaseModel):
     sandbox: str = "docker"
     out: Path
     target: int = 0  # upgrades only
-    checks: list[upgrade.Check] = []  # upgrades only
+    checks: list[Check] = []  # upgrades only
 
 
 class RunStore:
@@ -102,7 +103,7 @@ def _upgrade_graph(settings: Settings, store: RunStore, run_id: str, tools, save
     if tools and settings.model != "none":
         # Created here and not when it is first needed, so a wrong name fails before the plan is approved.
         model = None if settings.model == "replay" else create_model(settings.model)
-        fixer = upgrade.LazyFixer(lambda source: create_fixer(model, settings.project, source, settings.target))
+        fixer = LazyFixer(lambda source: create_fixer(model, settings.project, source, settings.target))
     knowledge = KnowledgeBase(KNOWLEDGE / "upgrade", store.lessons(settings), is_relevant)
     return upgrade.build_graph(
         lambda: store.workspace(run_id, settings),

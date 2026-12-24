@@ -66,6 +66,11 @@ def runs_on(version: float) -> float:
     return _STAND_INS.get(version, version)
 
 
+def image_of(version: float) -> str:
+    """The name under which the sandbox knows the image for a version."""
+    return "framework" if version == FRAMEWORK else sdk_tag(runs_on(version))
+
+
 def is_moniker_of(name: str, version: float) -> bool:
     match = MONIKER.fullmatch(name)
     return version_of(match) == version if match else version == FRAMEWORK and bool(LEGACY_MONIKER.fullmatch(name))

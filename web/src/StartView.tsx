@@ -1,15 +1,7 @@
 import { useState } from "react";
-import type { Overview, RunStatus } from "./api";
+import type { Overview } from "./api";
 import { LoadProject } from "./LoadProject";
-
-export const RUN_STATUS: Record<RunStatus, string> = {
-  running: "Running",
-  waiting: "Waiting for your approval",
-  paused: "Paused",
-  failed: "Stopped by an error",
-  rejected: "Plan rejected",
-  finished: "Finished",
-};
+import { RUN_STATUS } from "./RunPage";
 
 interface Props {
   overview: Overview;
@@ -66,8 +58,8 @@ export function StartView({ overview, onStart, onLoaded, onRemove }: Props) {
       <LoadProject onLoaded={onLoaded} />
       {overview.model === "replay" && (
         <p className="notice">
-          No AI model is connected. The sample projects use recorded answers. For other solutions, problems are
-          reported but not fixed.
+          No AI model is connected. The sample projects use recorded answers. For other solutions, problems are reported
+          but not fixed.
         </p>
       )}
 

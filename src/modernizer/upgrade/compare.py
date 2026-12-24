@@ -54,34 +54,19 @@ def expectations(result: dict, programs: list[dict], version: float) -> dict:
             tests[name] = "Passed"
     outputs = {}
     for index, program in enumerate(programs):
-        one, two = first["programs"].get(str(index)), second["programs"].get(str(index))
-        name = program_name(program)
+        key = str(index)
         if program.get("recorded") is not None:
-            outputs[str(index)] = {"name": name, "lines": program["recorded"], "ignored": [], "exit": 0}
-            continue
-        if not result["rounds"]:
-            continue
-        if program.get("skip"):
-            unstable.append(f"{name} is not a program of .NET Framework, so it was not run")
-            continue
-        if not one or not two or _shape(one) != _shape(two):
-            unstable.append(f"{name} behaves differently in two runs")
-            continue
-        if one["exit"] == 124 or one["endless"]:
-            unstable.append(f"{name} did not finish, or printed without end")
-            continue
-        failed = one["exit"] != 0 or not one["lines"] or one["lines"][0].endswith("no response")
-        if failed and (program.get("auto") or result.get("stand_in") or not result["built"]):
-            # It cannot run here, for example because it needs a database, arguments or its own old version.
-            if one["exit"] != 0 or program.get("requests"):
-                unstable.append(f"{name} does not run here without help")
-            continue
-        ignored = [
-            number for number, lines in enumerate(zip(one["lines"], two["lines"], strict=True)) if len(set(lines)) > 1
-        ]
-        if ignored:
-            unstable.append(f"{name}: {len(ignored)} of {len(one['lines'])} lines change with every run")
-        outputs[str(index)] = {"name": name, "lines": one["lines"], "ignored": ignored, "exit": _exit_code(one)}
+            name = program_name(program)
+            outputs[key] = {"name": name, "lines": program["recorded"], "ignored": [], "exit": 0}
+        elif result["rounds"]:
+            may_fail = program.get("auto") or result.get("stand_in") or not result["built"]
+            output, reason = _expected_output(
+                program, first["programs"].get(key), second["programs"].get(key), may_fail
+            )
+            if output:
+                outputs[key] = output
+            if reason:
+                unstable.append(f"{program_name(program)}{reason}")
     obsolete = {f"{item['code']} {item['file']}" for item in result["diagnostics"] if is_obsolete(item["code"])}
     failing = [name for name, test in first["tests"].items() if test["outcome"] == "Failed"]
     return {
@@ -93,6 +78,25 @@ def expectations(result: dict, programs: list[dict], version: float) -> dict:
         "failing": failing,
         "obsolete": sorted(obsolete),
     }
+
+
+def _expected_output(program: dict, one: dict | None, two: dict | None, may_fail: bool) -> tuple[dict | None, str]:
+    """Return what two runs of a program agree on, and what cannot be compared, as the end of a sentence."""
+    if program.get("skip"):
+        return None, " is not a program of .NET Framework, so it was not run"
+    if not one or not two or _shape(one) != _shape(two):
+        return None, " behaves differently in two runs"
+    if one["exit"] == 124 or one["endless"]:
+        return None, " did not finish, or printed without end"
+    failed = one["exit"] != 0 or not one["lines"] or one["lines"][0].endswith("no response")
+    if failed and may_fail:
+        # It cannot run here, for example because it needs a database, arguments or its own old version.
+        is_worth_saying = one["exit"] != 0 or program.get("requests")
+        return None, " does not run here without help" if is_worth_saying else ""
+    pairs = zip(one["lines"], two["lines"], strict=True)
+    ignored = [number for number, (left, right) in enumerate(pairs) if left != right]
+    output = {"name": program_name(program), "lines": one["lines"], "ignored": ignored, "exit": _exit_code(one)}
+    return output, f": {len(ignored)} of {len(one['lines'])} lines change with every run" if ignored else ""
 
 
 def _shape(run: dict) -> tuple:
@@ -139,9 +143,9 @@ def find_problems(result: dict, expected: dict, version: int) -> list[dict]:
                 message += f"\n{after['stderr'][-3000:]}"
             problems.append(problem("behavior", message, count=len(differences)))
     for item in result["diagnostics"]:
-        if is_obsolete(item["code"]) and item["severity"] == "warning":
-            if f"{item['code']} {item['file']}" not in expected["obsolete"]:
-                problems.append(problem("obsolete", item["message"], item["file"], item["line"], item["code"]))
+        is_new = f"{item['code']} {item['file']}" not in expected["obsolete"]
+        if is_obsolete(item["code"]) and item["severity"] == "warning" and is_new:
+            problems.append(problem("obsolete", item["message"], item["file"], item["line"], item["code"]))
     return problems
 
 

@@ -9,7 +9,7 @@ from pathlib import Path
 
 from .evals import benchmark_problems, evaluate
 from .project import initialize
-from .runs import KNOWLEDGE, REPOSITORY, RunStore, advance, succeeded
+from .runs import KNOWLEDGE, REPOSITORY, RunStore, Settings, advance, succeeded
 from .tools import ToolError
 from .upgrade.fixer import default_model
 from .upgrade.frameworks import RECOMMENDED, label, parse_target
@@ -95,6 +95,26 @@ def _ask_for_approval() -> bool:
         signal.signal(signal.SIGINT, previous)
 
 
+def _print_result(run: dict, report: Path) -> None:
+    summary = run["metrics"]
+    print(f"\n{summary['passed']} of {summary['units']} units passed. Report: {report}")
+    if not run["integration"]["ok"]:
+        print("The accepted files do not work together. See the report.")
+
+
+def _print_upgrade_result(run: dict, settings: Settings, report: Path) -> None:
+    print(f"\n{run['evidence']}")
+    if run["baseline_note"]:
+        print(run["baseline_note"])
+    for item in run["problems"][:10]:
+        print(f"  Open: {item['file']} {item['code']} {item['message']}")
+    print(f"Report: {report}")
+    if run["outcome"] != "baseline_failed":
+        # One command per line and quoted paths, so that they work in PowerShell and in folders with spaces.
+        print(f'To use it:\n  cd "{settings.project}"\n  git switch -c upgrade')
+        print(f'  git apply "{settings.out / "upgrade.patch"}"')
+
+
 async def carry_out(store: RunStore, run_id: str, *, approve: bool) -> int:
     settings = store.load(run_id)
     is_upgrade = settings.kind == "upgrade"
@@ -119,21 +139,9 @@ async def carry_out(store: RunStore, run_id: str, *, approve: bool) -> int:
         print(f"This run is already finished. Report: {report}")
         return 0
     if is_upgrade:
-        print(f"\n{run['evidence']}")
-        if run["baseline_note"]:
-            print(run["baseline_note"])
-        for item in run["problems"][:10]:
-            print(f"  Open: {item['file']} {item['code']} {item['message']}")
-        print(f"Report: {report}")
-        if run["outcome"] != "baseline_failed":
-            print(
-                f"To use it: cd {settings.project} && git switch -c upgrade && git apply {settings.out}/upgrade.patch"
-            )
+        _print_upgrade_result(run, settings, report)
     else:
-        summary = run["metrics"]
-        print(f"\n{summary['passed']} of {summary['units']} units passed. Report: {report}")
-        if not run["integration"]["ok"]:
-            print("The accepted files do not work together. See the report.")
+        _print_result(run, report)
     return 0 if succeeded(run) else 1
 
 
@@ -219,68 +227,61 @@ def _parser() -> argparse.ArgumentParser:
 def main() -> None:
     parser = _parser()
     arguments = parser.parse_args()
-    if arguments.command == "init":
-        try:
-            project = initialize(arguments.project)
-        except (ValueError, FileNotFoundError) as error:
-            parser.error(str(error))
-        kinds = [source["kind"] for source in project.sources()]
-        print(f"Created {project.root / 'modernizer.json'}")
-        print(f"Found {kinds.count('csharp')} C# and {kinds.count('sql')} SQL files.")
-        print("Next: check the namespace and exclude list, then use --model, because there are no recorded answers.")
-        return
-    if arguments.command == "upgrade":
-        return _start_upgrade(parser, arguments)
-    if arguments.command != "resume":
-        if arguments.max_attempts < 1:
-            parser.error("--max-attempts must be at least 1")
-        live = arguments.model != "replay"
-        if live and arguments.sandbox == "local" and not arguments.allow_unsafe_execution:
-            parser.error(
-                "the local sandbox runs a live model's code as your user. Use --sandbox docker, or "
-                "add --allow-unsafe-execution inside a disposable machine."
-            )
-
-    store, advice = RunStore(HOME), ""
-    if arguments.command == "serve":
-        try:
-            from .web import serve
-        except ImportError:
-            parser.error("the web app needs an extra: uv sync --extra web")
-        options = {"model": arguments.model, "sandbox": arguments.sandbox, "max_attempts": arguments.max_attempts}
-        try:
-            serve(store, arguments.projects, arguments.root, arguments.out, options, arguments.port)
-        except (ValueError, FileNotFoundError) as error:
-            parser.error(str(error))
-        return
-    if arguments.command == "eval":
-        if arguments.repeats < 1:
-            parser.error("--repeats must be at least 1")
-        if arguments.model == "replay" and arguments.max_attempts < 2:
-            parser.error("recorded answers need --max-attempts 2 or more")
-        work = run_evaluation(arguments)
-    else:
-        if arguments.command == "run":
-            options = {"model": arguments.model, "sandbox": arguments.sandbox, "max_attempts": arguments.max_attempts}
-            run_id, _ = store.create(arguments.project, arguments.out, **options)
-        else:
-            run_id = arguments.run_id
-            if run_id not in store.list():
-                parser.error(f"unknown run: {run_id}")
-        print(f"Run {run_id}")
-        advice = f"\nContinue with: modernizer resume {run_id}"
-        work = carry_out(store, run_id, approve=arguments.yes)
-    _finish(work, advice)
+    commands = {
+        "init": _init,
+        "run": _start_migration,
+        "upgrade": _start_upgrade,
+        "resume": _resume,
+        "serve": _serve,
+        "eval": _measure,
+    }
+    try:
+        commands[arguments.command](arguments)
+    except _WrongArguments as error:
+        parser.error(str(error))  # prints how to use the command and exits with code 2
 
 
-def _start_upgrade(parser: argparse.ArgumentParser, arguments: argparse.Namespace) -> None:
+class _WrongArguments(Exception):
+    """The user must call the command differently."""
+
+
+def _init(arguments: argparse.Namespace) -> None:
+    try:
+        project = initialize(arguments.project)
+    except (ValueError, FileNotFoundError) as error:
+        raise _WrongArguments(error) from error
+    kinds = [source["kind"] for source in project.sources()]
+    print(f"Created {project.root / 'modernizer.json'}")
+    print(f"Found {kinds.count('csharp')} C# and {kinds.count('sql')} SQL files.")
+    print("Next: check the namespace and exclude list, then use --model, because there are no recorded answers.")
+
+
+def _run_options(arguments: argparse.Namespace) -> dict:
+    """The options that `run`, `serve` and `eval` share."""
+    if arguments.max_attempts < 1:
+        raise _WrongArguments("--max-attempts must be at least 1")
+    if arguments.model != "replay" and arguments.sandbox == "local" and not arguments.allow_unsafe_execution:
+        raise _WrongArguments(
+            "the local sandbox runs a live model's code as your user. Use --sandbox docker, or "
+            "add --allow-unsafe-execution inside a disposable machine."
+        )
+    return {"model": arguments.model, "sandbox": arguments.sandbox, "max_attempts": arguments.max_attempts}
+
+
+def _start_migration(arguments: argparse.Namespace) -> None:
+    store, options = RunStore(HOME), _run_options(arguments)
+    run_id, _ = store.create(arguments.project, arguments.out, **options)
+    _work_on(store, run_id, approve=arguments.yes)
+
+
+def _start_upgrade(arguments: argparse.Namespace) -> None:
     folder = arguments.project.resolve()
     if not folder.is_dir():
-        parser.error(f"{folder} is not a folder")
+        raise _WrongArguments(f"{folder} is not a folder")
     try:
         target = parse_target(arguments.to)
     except ValueError as error:
-        parser.error(str(error))
+        raise _WrongArguments(error) from error
     checks = []
     for text in arguments.check:
         project, *values = shlex.split(text)
@@ -291,8 +292,40 @@ def _start_upgrade(parser: argparse.ArgumentParser, arguments: argparse.Namespac
     store = RunStore(HOME)
     options = {"kind": "upgrade", "target": target, "model": model, "checks": checks}
     run_id, _ = store.create(folder, arguments.out, max_attempts=arguments.max_attempts, **options)
+    _work_on(store, run_id, approve=arguments.yes)
+
+
+def _resume(arguments: argparse.Namespace) -> None:
+    store = RunStore(HOME)
+    if arguments.run_id not in store.list():
+        raise _WrongArguments(f"unknown run: {arguments.run_id}")
+    _work_on(store, arguments.run_id, approve=arguments.yes)
+
+
+def _work_on(store: RunStore, run_id: str, *, approve: bool) -> None:
     print(f"Run {run_id}")
-    _finish(carry_out(store, run_id, approve=arguments.yes), f"\nContinue with: modernizer resume {run_id}")
+    _finish(carry_out(store, run_id, approve=approve), f"\nContinue with: modernizer resume {run_id}")
+
+
+def _serve(arguments: argparse.Namespace) -> None:
+    options = _run_options(arguments)
+    try:
+        from .web import serve
+    except ImportError as error:
+        raise _WrongArguments("the web app needs an extra: uv sync --extra web") from error
+    try:
+        serve(RunStore(HOME), arguments.projects, arguments.root, arguments.out, options, arguments.port)
+    except (ValueError, FileNotFoundError) as error:
+        raise _WrongArguments(error) from error
+
+
+def _measure(arguments: argparse.Namespace) -> None:
+    _run_options(arguments)
+    if arguments.repeats < 1:
+        raise _WrongArguments("--repeats must be at least 1")
+    if arguments.model == "replay" and arguments.max_attempts < 2:
+        raise _WrongArguments("recorded answers need --max-attempts 2 or more")
+    _finish(run_evaluation(arguments), "")
 
 
 def _finish(work, advice: str) -> None:

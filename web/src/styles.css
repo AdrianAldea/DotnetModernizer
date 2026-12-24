@@ -12,7 +12,11 @@
   --partial: light-dark(#8a5300, #e3ab5c);
   --bad: light-dark(#b3261e, #ff8f86);
   --code: "Cascadia Code", "Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace;
-  font: 1rem/1.5 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  font:
+    1rem/1.5 "Segoe UI Variable Text",
+    "Segoe UI",
+    system-ui,
+    sans-serif;
   background: var(--page);
   color: var(--ink);
 }

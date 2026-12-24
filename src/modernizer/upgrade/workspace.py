@@ -2,6 +2,7 @@
 
 import shutil
 import subprocess
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -66,9 +67,6 @@ class Workspace:
         """Return the original text with \\n line endings."""
         return decode((self.source / path).read_bytes()).replace("\r\n", "\n")
 
-    def texts(self, suffixes: set[str]) -> dict[str, str]:
-        return {path: self.read(path) for path in self.paths() if Path(path).suffix.lower() in suffixes}
-
     def materialize(self, target: Path, changed: dict[str, str | None]) -> Path:
         """Write the whole solution with `changed` files replaced. None deletes a file.
 
@@ -108,3 +106,18 @@ class Workspace:
             shutil.copyfile(after / name, repository / name)
         run("add", "--all", "--force")
         return run("diff", "--cached", "--binary").decode("utf-8", errors="surrogateescape")
+
+
+class Snapshot:
+    """The solution as it looks with some changed files, without writing them to disk. None is a deleted file."""
+
+    def __init__(self, workspace: Workspace, changed: dict[str, str | None] | None = None) -> None:
+        self.workspace = workspace
+        self.changed = changed or {}
+        self.paths = {path for path in {*workspace.paths(), *self.changed} if self.changed.get(path, "") is not None}
+
+    def read(self, path: str) -> str:
+        return self.changed[path] if path in self.changed else self.workspace.read(path)
+
+    def texts(self, is_wanted: Callable[[str], bool]) -> dict[str, str]:
+        return {path: self.read(path) for path in sorted(self.paths) if is_wanted(path)}

@@ -142,6 +142,9 @@ async def test_a_project_with_an_active_run_cannot_be_removed(tmp_path):
         await http.post("/api/projects", json={"path": str(other)})
         await http.post("/api/runs", json={"project": "net6-warehouse"})
         assert (await http.delete("/api/projects/net6-warehouse")).status_code == 409
+        assert (await http.post("/api/runs", json={"project": "legacy-orders"})).status_code == 409, "one at a time"
+        loaded = await http.post("/api/projects", json={"path": str(SAMPLE.parent / "net48-invoices")})
+        assert loaded.status_code == 201, "another project can be loaded meanwhile"
 
 
 async def test_the_page_cannot_reach_other_folders(tmp_path):
@@ -151,6 +154,13 @@ async def test_the_page_cannot_reach_other_folders(tmp_path):
             assert answer.status_code == 422 and answer.json()["detail"], path
         assert (await http.get("/api/folders", params={"path": "/"})).status_code == 422
         assert (await http.delete("/api/projects/legacy-orders")).status_code == 404, "named on the command line"
+
+
+async def test_the_app_starts_without_projects(tmp_path):
+    app = create_app(RunStore(tmp_path / "home"), Catalog([], tmp_path, tmp_path / "list.json"), tmp_path, OPTIONS)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://localhost") as http:
+        overview = (await http.get("/api/overview")).json()
+        assert overview["projects"] == [] and overview["runs"] == []
 
 
 async def test_other_web_sites_are_refused(tmp_path):

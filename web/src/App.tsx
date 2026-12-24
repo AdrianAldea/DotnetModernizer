@@ -39,25 +39,28 @@ export function App() {
     return () => clearInterval(timer);
   }, [isRunning, refresh]);
 
-  const act = async (action: () => Promise<{ id: string }>) => {
+  const attempt = async (action: () => Promise<void>) => {
     try {
-      const { id } = await action();
       setProblem("");
-      if (id === runId) await refresh();
-      else window.location.hash = id;
+      await action();
     } catch (error) {
       setProblem((error as Error).message);
     }
   };
 
-  const remove = async (project: string) => {
-    try {
+  /** Runs an action that returns a run, and shows that run. */
+  const act = (action: () => Promise<{ id: string }>) =>
+    attempt(async () => {
+      const { id } = await action();
+      if (id === runId) await refresh();
+      else window.location.hash = id;
+    });
+
+  const remove = (project: string) =>
+    attempt(async () => {
       await api.remove(project);
       await refresh();
-    } catch (error) {
-      setProblem((error as Error).message);
-    }
-  };
+    });
 
   const actions = run && {
     onDecide: (approved: boolean) => act(() => api.decide(run.id, approved)),

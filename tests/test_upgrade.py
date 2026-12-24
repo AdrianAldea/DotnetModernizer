@@ -15,8 +15,9 @@ from modernizer.knowledge import KnowledgeBase
 from modernizer.models import Usage
 from modernizer.runs import RunStore, advance
 from modernizer.tools import Toolbox, ToolError
+from modernizer.upgrade.assessment import Check
 from modernizer.upgrade.fixer import Edit, PackageChange, Proposal
-from modernizer.upgrade.graph import Check, build_graph
+from modernizer.upgrade.graph import build_graph
 from modernizer.upgrade.report import evidence
 from modernizer.upgrade.workspace import Workspace
 
@@ -535,6 +536,23 @@ async def test_the_sandbox_only_reads_its_own_workspaces(tmp_path, docker_sandbo
                 await tools.call(
                     "sandbox", "run_solution", workspace=folder, version="10.0", targets=[], tests=[], programs=[]
                 )
+
+
+async def test_without_a_package_source_the_model_is_not_asked(tmp_path, sdks):
+    sdks("8.0", "10.0")
+    items = '<PackageReference Include="Newtonsoft.Json" Version="1.2.3-missing" />'
+    feed = '<configuration><packageSources><clear /><add key="down" value="https://127.0.0.1:9/index.json" />'
+    project = write(
+        tmp_path / "app",
+        {
+            "App.csproj": CONSOLE.format(items=items),
+            "Program.cs": "",
+            "nuget.config": f"{feed}</packageSources></configuration>",
+        },
+    )
+    fixer = Scripted()
+    with pytest.raises(ToolError, match="could not be downloaded"):
+        await run_graph(tmp_path, project, fixer=fixer)
 
 
 def test_a_missing_image_is_explained(tmp_path, monkeypatch, capsys, docker_sandbox):
