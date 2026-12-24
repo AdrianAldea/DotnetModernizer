@@ -69,7 +69,15 @@ export function StartView({ overview, onStart, onLoaded, onRemove }: Props) {
           <ul className="runs">
             {overview.runs.map((run) => (
               <li key={run.id}>
-                <a href={`#${run.id}`}>{run.project}</a>
+                <span className="project">
+                  <a href={`#${run.id}`}>
+                    {run.project}
+                    {run.target !== null && ` to .NET ${run.target}`}
+                  </a>
+                  <time className="quiet" dateTime={run.started}>
+                    {new Date(run.started).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" })}
+                  </time>
+                </span>
                 <span>{RUN_STATUS[run.status]}</span>
                 <span className="quiet">{run.summary}</span>
               </li>

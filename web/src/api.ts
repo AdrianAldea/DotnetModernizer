@@ -143,13 +143,20 @@ export interface FolderList {
   folders: { name: string; path: string; is_project: boolean }[];
 }
 
+export interface EarlierRun extends Pick<Run, "id" | "kind" | "project" | "model" | "status" | "summary"> {
+  /** null for a rewrite */
+  target: number | null;
+  /** ISO 8601 */
+  started: string;
+}
+
 export interface Overview {
   projects: Offer[];
   targets: number[];
   recommended: number;
   model: string;
   sandbox: string;
-  runs: Pick<Run, "id" | "kind" | "project" | "model" | "status" | "summary">[];
+  runs: EarlierRun[];
 }
 
 async function request<T>(path: string, body?: unknown, method = body === undefined ? "GET" : "POST"): Promise<T> {
