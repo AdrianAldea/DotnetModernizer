@@ -1,0 +1,1 @@
+DATEDIFF(day) counts midnights crossed, not full 24-hour periods. Subtract the dates after casting to date.

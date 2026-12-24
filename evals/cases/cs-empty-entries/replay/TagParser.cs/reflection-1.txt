@@ -1,0 +1,1 @@
+Split keeps empty entries by default. Do not add RemoveEmptyEntries.

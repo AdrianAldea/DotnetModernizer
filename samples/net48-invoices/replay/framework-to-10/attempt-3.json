@@ -1,0 +1,12 @@
+{
+  "explanation": "Latin1 is not the same as code page 1252: characters such as Š are missing. Registering the code pages provider brings back the original encoding.",
+  "read": [],
+  "edits": [
+    {
+      "file": "src/Invoices.Core/Exporter.cs",
+      "old": "Encoding.Latin1",
+      "new": "CodePagesEncodingProvider.Instance.GetEncoding(1252)"
+    }
+  ],
+  "packages": []
+}

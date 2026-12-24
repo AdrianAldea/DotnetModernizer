@@ -1,0 +1,8 @@
+namespace Migrated;
+
+public sealed class Leaderboard
+{
+    // On a tie the last entry wins, because the legacy code compares with >=. OrderBy is stable.
+    public string? Winner(string[] names, int[] scores) =>
+        names.Zip(scores).OrderBy(entry => entry.Second).Select(entry => entry.First).LastOrDefault();
+}

@@ -1,0 +1,8 @@
+namespace Migrated;
+
+public sealed class CountryNames
+{
+    private static readonly Dictionary<string, string> Names = new() { ["RO"] = "Romania", ["DE"] = "Germany" };
+
+    public string? GetName(string code) => Names[code];
+}

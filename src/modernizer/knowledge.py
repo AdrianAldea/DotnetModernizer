@@ -1,12 +1,13 @@
 """Retrieval over migration notes and over lessons learned in earlier runs.
 
-BM25 suits this corpus: queries are full of exact API names. Phase 4 may add vectors behind `search`.
+BM25 suits this corpus: queries are full of exact API names. Phase 2 adds vectors behind `search`.
 """
 
 import json
 import math
 import re
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -23,42 +24,51 @@ def _tokens(text: str) -> list[str]:
 
 
 class KnowledgeBase:
-    def __init__(self, notes_dir: Path, lessons_file: Path) -> None:
+    """`lessons_file=None` turns learning off, so that evaluation cases cannot influence each other."""
+
+    def __init__(
+        self,
+        notes_dir: Path | None,
+        lessons_file: Path | None,
+        keep: Callable[[str], bool] = lambda text: True,
+    ) -> None:
         self._lessons_file = lessons_file
-        self._documents: dict[Note, Counter[str]] = {}  # word counts per note, so a search does not split them again
-        for path in sorted(notes_dir.glob("*.md")):
-            self._add(Note(path.stem, path.read_text("utf-8")))
-        if lessons_file.exists():
+        paths = sorted(notes_dir.glob("*.md")) if notes_dir else []
+        notes = [Note(path.stem, path.read_text("utf-8")) for path in paths]
+        self._notes = [note for note in notes if keep(note.text)]
+        if lessons_file and lessons_file.exists():
             for line in lessons_file.read_text("utf-8").splitlines():
                 lesson = json.loads(line)
-                self._add(Note(f"lesson:{lesson['unit']}", lesson["text"]))
-
-    def _add(self, note: Note) -> None:
-        self._documents[note] = Counter(_tokens(note.text))
+                self._notes.append(Note(f"lesson:{lesson['unit']}", lesson["text"]))
 
     def search(self, query: str, limit: int = 3) -> list[Note]:
-        if not self._documents:
+        documents = [Counter(_tokens(note.text)) for note in self._notes]
+        if not documents:
             return []
-        notes, documents = list(self._documents), list(self._documents.values())
-        sizes = [document.total() for document in documents]
-        average = sum(sizes) / len(sizes)
+        average = sum(sum(document.values()) for document in documents) / len(documents)
         scores = [0.0] * len(documents)
         for term in set(_tokens(query)):
             containing = sum(term in document for document in documents)
             weight = math.log(1 + (len(documents) - containing + 0.5) / (containing + 0.5))
             for index, document in enumerate(documents):
                 frequency = document[term]
-                length = 0.25 + 0.75 * sizes[index] / average
+                length = 0.25 + 0.75 * sum(document.values()) / average
                 scores[index] += weight * frequency * 2.5 / (frequency + 1.5 * length)
         ranked = sorted(range(len(documents)), key=lambda index: scores[index], reverse=True)
-        return [notes[index] for index in ranked[:limit] if scores[index] > 0]
+        return [self._notes[index] for index in ranked[:limit] if scores[index] > 0]
+
+    def named(self, sources: set[str]) -> list[Note]:
+        return [note for note in self._notes if note.source in sources]
+
+    def mentioning(self, words: set[str]) -> list[Note]:
+        return [note for note in self._notes if any(word in note.text for word in words)]
 
     def remember(self, unit: str, text: str) -> None:
         """Store a lesson. Callers do this only after the fix it describes was verified."""
         note = Note(f"lesson:{unit}", text)
-        if note in self._documents:
+        if self._lessons_file is None or note in self._notes:
             return
-        self._add(note)
+        self._notes.append(note)
         self._lessons_file.parent.mkdir(parents=True, exist_ok=True)
         with self._lessons_file.open("a", encoding="utf-8") as file:
             file.write(json.dumps({"unit": unit, "text": text}) + "\n")

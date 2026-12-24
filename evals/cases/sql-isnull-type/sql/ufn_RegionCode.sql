@@ -1,0 +1,7 @@
+CREATE FUNCTION [dbo].[ufn_RegionCode] (@Region VARCHAR(3))
+RETURNS VARCHAR(20)
+AS
+BEGIN
+    RETURN ISNULL(@Region, 'UNKNOWN');
+END
+GO

@@ -1,0 +1,7 @@
+namespace Migrated;
+
+public sealed class NameSorter
+{
+    // ArrayList.Sort compares strings by culture, not by character code.
+    public string[] Sort(string[] names) => [.. names.Order(StringComparer.CurrentCulture)];
+}

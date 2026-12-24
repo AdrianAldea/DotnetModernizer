@@ -1,0 +1,12 @@
+{
+  "name": "sql-datediff-boundaries",
+  "root_namespace": "Migrated",
+  "csharp_dir": "src",
+  "sql_dir": "sql",
+  "contracts": {
+    "ufn_DaysOpen.sql": "Function days_open(p_from timestamp, p_to timestamp) returning integer."
+  },
+  "sql_checks": {
+    "ufn_DaysOpen.sql": "checks/check.sql"
+  }
+}

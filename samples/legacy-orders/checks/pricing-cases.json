@@ -1,13 +1,82 @@
-[
-  {"name": "plain order", "tier": null, "lines": [[2, 40.00]]},
-  {"name": "empty order pays the small order fee", "tier": null, "lines": []},
-  {"name": "midpoint rounds to even", "tier": null, "lines": [[1, 60.125]]},
-  {"name": "midpoint rounds to even on discount", "tier": "SILVER", "lines": [[1, 100.50]]},
-  {"name": "gold discount", "tier": "GOLD", "lines": [[1, 200.00]]},
-  {"name": "tier lookup is case sensitive", "tier": "gold", "lines": [[1, 200.00]]},
-  {"name": "unknown tier", "tier": "BRONZE", "lines": [[1, 200.00]]},
-  {"name": "quantity 99 has no bulk discount", "tier": null, "lines": [[99, 1.00]]},
-  {"name": "quantity 100 has bulk discount", "tier": null, "lines": [[100, 1.00]]},
-  {"name": "discount pushes total under the fee limit", "tier": "GOLD", "lines": [[1, 55.00]]},
-  {"name": "exactly 50 has no fee", "tier": null, "lines": [[1, 50.00]]}
-]
+{
+  "call": "new PricingCalculator().CalculateTotal(order, customer)",
+  "cases": [
+    {
+      "name": "plain order",
+      "given": {
+        "order": "new Order { Lines = { new OrderLine { Sku = \"SKU\", Quantity = 2, UnitPrice = 40.00m } } }",
+        "customer": "new Customer { Name = \"Test\", Tier = null }"
+      }
+    },
+    {
+      "name": "empty order pays the small order fee",
+      "given": {
+        "order": "new Order()",
+        "customer": "new Customer { Name = \"Test\", Tier = null }"
+      }
+    },
+    {
+      "name": "midpoint rounds to even",
+      "given": {
+        "order": "new Order { Lines = { new OrderLine { Sku = \"SKU\", Quantity = 1, UnitPrice = 60.125m } } }",
+        "customer": "new Customer { Name = \"Test\", Tier = null }"
+      }
+    },
+    {
+      "name": "midpoint rounds to even on discount",
+      "given": {
+        "order": "new Order { Lines = { new OrderLine { Sku = \"SKU\", Quantity = 1, UnitPrice = 100.50m } } }",
+        "customer": "new Customer { Name = \"Test\", Tier = \"SILVER\" }"
+      }
+    },
+    {
+      "name": "gold discount",
+      "given": {
+        "order": "new Order { Lines = { new OrderLine { Sku = \"SKU\", Quantity = 1, UnitPrice = 200.00m } } }",
+        "customer": "new Customer { Name = \"Test\", Tier = \"GOLD\" }"
+      }
+    },
+    {
+      "name": "tier lookup is case sensitive",
+      "given": {
+        "order": "new Order { Lines = { new OrderLine { Sku = \"SKU\", Quantity = 1, UnitPrice = 200.00m } } }",
+        "customer": "new Customer { Name = \"Test\", Tier = \"gold\" }"
+      }
+    },
+    {
+      "name": "unknown tier",
+      "given": {
+        "order": "new Order { Lines = { new OrderLine { Sku = \"SKU\", Quantity = 1, UnitPrice = 200.00m } } }",
+        "customer": "new Customer { Name = \"Test\", Tier = \"BRONZE\" }"
+      }
+    },
+    {
+      "name": "quantity 99 has no bulk discount",
+      "given": {
+        "order": "new Order { Lines = { new OrderLine { Sku = \"SKU\", Quantity = 99, UnitPrice = 1.00m } } }",
+        "customer": "new Customer { Name = \"Test\", Tier = null }"
+      }
+    },
+    {
+      "name": "quantity 100 has bulk discount",
+      "given": {
+        "order": "new Order { Lines = { new OrderLine { Sku = \"SKU\", Quantity = 100, UnitPrice = 1.00m } } }",
+        "customer": "new Customer { Name = \"Test\", Tier = null }"
+      }
+    },
+    {
+      "name": "discount pushes total under the fee limit",
+      "given": {
+        "order": "new Order { Lines = { new OrderLine { Sku = \"SKU\", Quantity = 1, UnitPrice = 55.00m } } }",
+        "customer": "new Customer { Name = \"Test\", Tier = \"GOLD\" }"
+      }
+    },
+    {
+      "name": "exactly 50 has no fee",
+      "given": {
+        "order": "new Order { Lines = { new OrderLine { Sku = \"SKU\", Quantity = 1, UnitPrice = 50.00m } } }",
+        "customer": "new Customer { Name = \"Test\", Tier = null }"
+      }
+    }
+  ]
+}

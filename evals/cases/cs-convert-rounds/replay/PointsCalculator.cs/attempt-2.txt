@@ -1,0 +1,7 @@
+namespace Migrated;
+
+public sealed class PointsCalculator
+{
+    // Convert.ToInt32 rounds to the nearest even number and throws on overflow; a cast does neither.
+    public int ToPoints(double amount) => Convert.ToInt32(amount);
+}

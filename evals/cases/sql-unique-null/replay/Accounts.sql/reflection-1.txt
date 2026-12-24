@@ -1,0 +1,1 @@
+A SQL Server unique index treats NULLs as equal and allows one. PostgreSQL allows many unless the index has NULLS NOT DISTINCT.

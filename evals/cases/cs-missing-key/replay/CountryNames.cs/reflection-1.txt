@@ -1,0 +1,1 @@
+A Hashtable indexer returns null for a missing key, but a Dictionary indexer throws. Use GetValueOrDefault or TryGetValue.

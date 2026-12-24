@@ -1,0 +1,4 @@
+{
+  "trap": "DATEDIFF counts midnights, not elapsed days",
+  "notes": []
+}

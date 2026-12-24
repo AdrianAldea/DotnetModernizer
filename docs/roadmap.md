@@ -5,31 +5,43 @@ Each phase ends with something you can demonstrate.
 ## Phase 1: core loop (done)
 LangGraph workflow, two MCP servers, retrieval, reflection, approval, checkpoints, report, tests and CI.
 
-## Phase 2: safe live runs
-- [x] Run builds, harnesses and SQL in a container without network, as a non-root user, with CPU and memory limits
-- [ ] Run a live model on the sample and record tokens, cost and pass rate
-- [ ] Generate xUnit characterization tests instead of the hand-written harness
+## Phase 2: safe live runs (one item left)
+- [x] Containers without network, as a non-root user, with resource limits
+- [x] SQL as a restricted role in a temporary database
+- [x] xUnit characterization tests from the recorded legacy output, and a list of inputs instead of a hand-written harness
+- [x] Tokens, API retries, hidden connection string passwords
+- [x] Local models with Ollama, so a live run needs no key
+- [ ] Run a live model on the sample and publish the pass rate. The first two runs with `qwen3:8b` are in the README; they were made before the answer limit and before this version
 
-**Done when** a live run needs no `--allow-unsafe-execution` flag.
+## Phase 3: version upgrades (done, except live results)
+- [x] .NET Framework 4.x, .NET Core 1.0 to 3.1 and .NET 5 to 10 as source, .NET 8 to 11 as target
+- [x] Old project files become SDK style, checked by building them for .NET Framework again
+- [x] Run the old and new version side by side: tests, program output, HTTP responses
+- [x] Roslyn rules and notes for breaking changes that still compile
+- [x] Package updates, Dockerfiles, GitHub and Azure pipelines, patch for git
+- [ ] Upgrade a real solution with a live model and publish the result. Needs an API key
+- [ ] Benchmark with recorded and live results, like the one for rewrites
+- [ ] Private NuGet feeds
+- [ ] Old-style Visual Basic projects
+- [ ] Help with ASP.NET MVC and Web API: move controllers to ASP.NET Core
+- [ ] Run the old version on Windows instead of Mono, for solutions that need it
+- [ ] Tests on Microsoft.Testing.Platform
+- [ ] More breaking changes for ASP.NET Core and EF Core, found in the code instead of only in notes
 
-## Phase 3: Roslyn MCP server in C#
-- [ ] Replace name matching with real symbol resolution
-- [ ] Load `.sln` and `.csproj` files, NuGet references and `web.config`
-- [ ] Swap it in behind the existing `analyze_csharp` tool contract
+## Phase 4: rewrites of real codebases (partly done)
+- [x] Roslyn analyzer in C# with real symbol resolution
+- [x] Files that depend on each other, subfolders, old text encodings, `init`
+- [ ] Keep SQL Server as an option
+- [ ] NuGet packages in the sandbox for rewrites
+- [ ] Parse T-SQL with Microsoft's ScriptDom
 
-**Done when** an open-source .NET Framework solution gets a correct plan.
+## Phase 5: evaluation (one item left)
+- [x] 24 rewrite cases with known traps, each proven with a wrong and a correct answer
+- [x] Comparison with and without notes, with one attempt and several
+- [ ] Publish results for at least two models. Needs an API key
 
-## Phase 4: evaluation and better retrieval
-- [ ] A set of 20 to 30 migration cases with known traps
-- [ ] Compare: no RAG, RAG, RAG with reflection. Publish the table in the README
-- [ ] PostgreSQL with pgvector, hybrid search and reranking, kept only if the numbers improve
-- [ ] Run the evaluation in CI and fail on regressions
-
-**Done when** you can say what each pattern adds, in percent.
-
-## Phase 5: product
-- [ ] FastAPI backend and a React screen for plan approval and diffs
-- [ ] One pull request per accepted unit
-- [ ] OpenTelemetry traces, and LangSmith or Langfuse
-- [ ] Deploy to Azure Container Apps with Managed Identity and Bicep
-- [ ] A reviewer agent for readability, measured against human reviews
+## Phase 6: product (partly done)
+- [x] Web app to approve plans, follow progress and review changes
+- [ ] Open a pull request with the patch
+- [ ] OpenTelemetry traces
+- [ ] Azure Container Apps with Managed Identity and Bicep, once there is a login

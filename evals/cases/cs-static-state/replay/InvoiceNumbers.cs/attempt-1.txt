@@ -1,0 +1,8 @@
+namespace Migrated;
+
+public sealed class InvoiceNumbers
+{
+    private int _last = 100;
+
+    public string Next() => $"INV-{++_last}";
+}

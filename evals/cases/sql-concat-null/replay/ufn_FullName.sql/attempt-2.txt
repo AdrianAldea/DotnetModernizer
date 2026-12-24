@@ -1,0 +1,6 @@
+CREATE FUNCTION full_name(p_first varchar, p_middle varchar, p_last varchar)
+RETURNS text
+LANGUAGE sql STABLE
+AS $$
+    SELECT p_first || ' ' || p_middle || ' ' || p_last;
+$$;

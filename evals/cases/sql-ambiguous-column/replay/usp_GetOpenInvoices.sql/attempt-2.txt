@@ -1,0 +1,9 @@
+CREATE FUNCTION get_open_invoices(p_customer_id integer)
+RETURNS TABLE (invoice_id integer, amount numeric)
+LANGUAGE plpgsql STABLE
+AS $$
+BEGIN
+    RETURN QUERY
+    SELECT i.invoice_id, i.amount FROM invoices i WHERE i.customer_id = p_customer_id AND NOT i.paid ORDER BY i.invoice_id;
+END;
+$$;

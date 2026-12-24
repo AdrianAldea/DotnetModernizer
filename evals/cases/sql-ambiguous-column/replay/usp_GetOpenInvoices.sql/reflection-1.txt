@@ -1,0 +1,1 @@
+RETURNS TABLE columns are PL/pgSQL variables, so unqualified columns with the same name are ambiguous. Use a table alias.

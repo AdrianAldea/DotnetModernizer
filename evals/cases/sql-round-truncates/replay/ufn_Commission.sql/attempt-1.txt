@@ -1,0 +1,6 @@
+CREATE FUNCTION commission(p_amount numeric)
+RETURNS numeric
+LANGUAGE sql STABLE
+AS $$
+    SELECT round(p_amount * 0.05, 2);
+$$;

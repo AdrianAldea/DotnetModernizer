@@ -1,0 +1,12 @@
+{
+  "explanation": "The old constructor used SHA1, so the replacement must name SHA1 to produce the same hashes.",
+  "read": [],
+  "edits": [
+    {
+      "file": "src/Warehouse/PasswordHasher.cs",
+      "old": "        var key = Rfc2898DeriveBytes.Pbkdf2(password, salt, 10_000, HashAlgorithmName.SHA256, 32);",
+      "new": "        // SHA1 is what the old constructor used. Another algorithm would invalidate all stored hashes.\n        var key = Rfc2898DeriveBytes.Pbkdf2(password, salt, 10_000, HashAlgorithmName.SHA1, 32);"
+    }
+  ],
+  "packages": []
+}

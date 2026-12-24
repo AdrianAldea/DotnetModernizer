@@ -1,0 +1,6 @@
+CREATE FUNCTION find_user(p_login varchar)
+RETURNS integer
+LANGUAGE sql STABLE
+AS $$
+    SELECT u.user_id FROM users u WHERE u.login = p_login;
+$$;

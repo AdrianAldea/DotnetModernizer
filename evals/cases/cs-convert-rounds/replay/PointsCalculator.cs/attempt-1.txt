@@ -1,0 +1,6 @@
+namespace Migrated;
+
+public sealed class PointsCalculator
+{
+    public int ToPoints(double amount) => (int)amount;
+}

@@ -1,0 +1,6 @@
+CREATE FUNCTION top_sellers()
+RETURNS TABLE (seller_id integer)
+LANGUAGE sql STABLE
+AS $$
+    SELECT s.seller_id FROM sellers s ORDER BY s.sales DESC LIMIT 2;
+$$;

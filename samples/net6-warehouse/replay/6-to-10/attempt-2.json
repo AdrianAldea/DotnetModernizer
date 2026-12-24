@@ -1,0 +1,27 @@
+{
+  "explanation": "Four results changed. Personal is now the Documents folder, a double that does not fit an int no longer becomes negative, and arrays bind to a span method that expression trees cannot run. The password API is replaced with SHA256.",
+  "read": [],
+  "edits": [
+    {
+      "file": "src/Warehouse/ShippingCalculator.cs",
+      "old": "    public int BillableGrams(Product product) => (int)product.WeightInGrams;",
+      "new": "    public int BillableGrams(Product product) =>\n        product.WeightInGrams <= int.MaxValue ? (int)product.WeightInGrams : int.MinValue;"
+    },
+    {
+      "file": "src/Warehouse/ExportFolder.cs",
+      "old": "SpecialFolder.Personal",
+      "new": "SpecialFolder.UserProfile"
+    },
+    {
+      "file": "src/Warehouse/Catalog.cs",
+      "old": "Query(product => ids.Contains(product.Id));",
+      "new": "Query(product => Enumerable.Contains(ids, product.Id));"
+    },
+    {
+      "file": "src/Warehouse/PasswordHasher.cs",
+      "old": "        using var derive = new Rfc2898DeriveBytes(password, salt, 10_000);\n        return Convert.ToBase64String(derive.GetBytes(32));\n",
+      "new": "        var key = Rfc2898DeriveBytes.Pbkdf2(password, salt, 10_000, HashAlgorithmName.SHA256, 32);\n        return Convert.ToBase64String(key);\n"
+    }
+  ],
+  "packages": []
+}

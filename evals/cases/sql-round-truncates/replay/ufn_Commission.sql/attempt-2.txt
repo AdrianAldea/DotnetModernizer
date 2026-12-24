@@ -1,0 +1,6 @@
+CREATE FUNCTION commission(p_amount numeric)
+RETURNS numeric
+LANGUAGE sql STABLE
+AS $$
+    SELECT trunc(p_amount * 0.05, 2);
+$$;

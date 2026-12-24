@@ -1,0 +1,13 @@
+{
+  "checks": [
+    { "project": "src/Warehouse.Cli" },
+    {
+      "project": "src/Warehouse.Api",
+      "requests": [
+        { "path": "/products" },
+        { "path": "/products/3/shipping" },
+        { "path": "/products/99" }
+      ]
+    }
+  ]
+}

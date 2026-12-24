@@ -1,0 +1,18 @@
+{
+  "name": "cs-remove-in-loop",
+  "root_namespace": "Migrated",
+  "csharp_dir": "src",
+  "sql_dir": "sql",
+  "contracts": {
+    "StatusFilter.cs": "class StatusFilter with a public parameterless constructor and `string[] WithoutCancelled(string[] statuses)`."
+  },
+  "behavior_checks": {
+    "StatusFilter.cs": {
+      "harness": "checks/Harness.cs",
+      "cases": "checks/cases.json",
+      "legacy_files": [
+        "StatusFilter.cs"
+      ]
+    }
+  }
+}

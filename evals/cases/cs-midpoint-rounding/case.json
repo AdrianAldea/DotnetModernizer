@@ -1,0 +1,6 @@
+{
+  "trap": "Banker's rounding replaced by away-from-zero",
+  "notes": [
+    "rounding"
+  ]
+}

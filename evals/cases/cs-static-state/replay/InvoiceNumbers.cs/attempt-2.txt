@@ -1,0 +1,9 @@
+namespace Migrated;
+
+public sealed class InvoiceNumbers
+{
+    // Shared by all instances. Interlocked keeps numbers unique across threads.
+    private static int _last = 100;
+
+    public string Next() => $"INV-{Interlocked.Increment(ref _last)}";
+}

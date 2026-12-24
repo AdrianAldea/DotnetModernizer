@@ -1,4 +1,4 @@
-"""Deterministic guardrails, applied to generated code before anything compiles or runs it."""
+"""Deterministic guardrails: what may leave for a model, and what may come back."""
 
 import re
 
@@ -19,8 +19,8 @@ _CSHARP = {
 _SQL = {
     r"^\s*GO\s*$": "Contains the GO batch separator",
     r"\b(NVARCHAR|GETDATE|ISNULL|DATEADD)\b": "Contains T-SQL syntax",
-    r"^\s*\\|\bCOPY\b|\b(DROP|ALTER)\s+(DATABASE|ROLE)\b|\bCREATE\s+(ROLE|EXTENSION)\b": (
-        "Contains a psql command or an administrative statement"
+    r"^\s*\\|\bCOPY\b|\bSET\s+(SESSION|ROLE)\b|\b(DROP|ALTER)\s+(DATABASE|ROLE)\b|\bCREATE\s+(ROLE|EXTENSION)\b": (
+        "Contains a psql, COPY or administrative command"
     ),
 }
 
@@ -36,3 +36,13 @@ def violations(kind: str, code: str) -> list[str]:
         rules, flags = _SQL, re.MULTILINE | re.IGNORECASE
     found = [message for pattern, message in rules.items() if re.search(pattern, code, flags)]
     return list(dict.fromkeys(found))  # without duplicates, in order
+
+
+_CREDENTIAL = re.compile(
+    r'("[^"\n]*?\b(?:Password|Pwd|AccountKey|SharedAccessKey)[ ]*=)(?![\s\'@{])[^;"\n]+', re.IGNORECASE
+)
+
+
+def redact(source: str) -> str:
+    """Hide connection string credentials before source code is sent to a model."""
+    return _CREDENTIAL.sub(r"\1<redacted>", source)

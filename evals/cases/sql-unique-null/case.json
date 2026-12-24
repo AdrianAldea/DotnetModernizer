@@ -1,0 +1,4 @@
+{
+  "trap": "Unique indexes allow only one NULL in SQL Server",
+  "notes": []
+}

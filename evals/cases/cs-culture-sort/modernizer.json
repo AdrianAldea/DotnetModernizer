@@ -1,0 +1,18 @@
+{
+  "name": "cs-culture-sort",
+  "root_namespace": "Migrated",
+  "csharp_dir": "src",
+  "sql_dir": "sql",
+  "contracts": {
+    "NameSorter.cs": "class NameSorter with a public parameterless constructor and `string[] Sort(string[] names)`."
+  },
+  "behavior_checks": {
+    "NameSorter.cs": {
+      "harness": "checks/Harness.cs",
+      "cases": "checks/cases.json",
+      "legacy_files": [
+        "NameSorter.cs"
+      ]
+    }
+  }
+}

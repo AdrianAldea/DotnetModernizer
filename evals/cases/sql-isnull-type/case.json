@@ -1,0 +1,4 @@
+{
+  "trap": "ISNULL cuts the default to the first argument's type",
+  "notes": []
+}
