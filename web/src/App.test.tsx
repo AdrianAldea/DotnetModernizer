@@ -193,7 +193,7 @@ test("attempts show whether they were kept, undone or rejected", async () => {
       { attempt: 3, event: "kept", problems: [problem] },
       { attempt: 4, event: "proposed", explanation: "Fourth", edited: ["A.cs"], reasons: [] },
       { attempt: 4, event: "undone", problems: [error] },
-      { attempt: 5, event: "proposed", explanation: "Fifth", edited: ["A.cs", "B.cs"], reasons: [] },
+      { attempt: 5, event: "proposed", explanation: "Fifth", edited: ["A.cs", "B.cs"], reasons: [], skipped: ["C.cs: There is no such file"] },
       { attempt: 5, event: "kept", problems: [problem], dropped: ["B.cs"], errors: [error] },
     ],
   });
@@ -204,6 +204,7 @@ test("attempts show whether they were kept, undone or rejected", async () => {
   expect(screen.getByText("Undone, because it did not build.")).toBeTruthy();
   expect(screen.getByText("Kept without the change in B.cs, which did not build, with 1 problem left.")).toBeTruthy();
   expect(screen.getByText("Show the build errors")).toBeTruthy();
+  expect(screen.getByText("Not used: C.cs: There is no such file.")).toBeTruthy();
   expect(screen.getByText("The old version ran on Mono.")).toBeTruthy();
   expect(screen.getByText("It builds, but it behaves differently.").closest(".result-bad")).toBeTruthy();
 });

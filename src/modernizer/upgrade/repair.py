@@ -102,6 +102,8 @@ def earlier_attempts(history: list[dict]) -> list[dict]:
             shown["caused"] = result["errors"][:10]
         else:
             shown["result"] = "kept"
+        if entry.get("skipped"):
+            shown["not_applied"] = entry["skipped"]
         attempts.append(shown)
     return attempts
 

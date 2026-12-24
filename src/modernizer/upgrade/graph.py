@@ -174,8 +174,10 @@ class _Steps:
         applied = guard(proposal, snapshot.read, snapshot.paths, test_files, broken)
         package_files, not_allowed = await change_packages(proposal, snapshot, self._lookup)
         same = repeated(proposal, state.get("history", []))
-        rejected = applied.rejected + not_allowed or ([same] if same else [])
+        rejected, skipped = applied.rejected or ([same] if same else []), applied.skipped + not_allowed
         changed = {} if rejected else applied.files | package_files
+        if not changed and not rejected:
+            rejected, skipped = skipped, []
         entry = {
             "attempt": attempt,
             "event": "rejected" if rejected else "proposed",
@@ -183,6 +185,7 @@ class _Steps:
             "edited": sorted(changed),
             "edits": [edit.model_dump() for edit in proposal.edits],
             "reasons": rejected or ([] if changed else ["The proposal contains no change"]),
+            "skipped": skipped,
         }
         update = {"attempt": attempt, "history": [entry], "usage": usage}
         if not changed:
@@ -199,8 +202,9 @@ class _Steps:
         assessment, history = state["assessment"], state.get("history", [])
         is_solved = not blocking(state["problems"])
         if is_solved:
-            # The explanation of a change that was kept in part also describes the part that failed.
-            kept = {entry["attempt"] for entry in history if entry["event"] == "kept" and not entry.get("dropped")}
+            # The explanation of a change that was used in part also describes the part that failed.
+            partly = {entry["attempt"] for entry in history if entry.get("dropped") or entry.get("skipped")}
+            kept = {entry["attempt"] for entry in history if entry["event"] == "kept"} - partly
             path = rules.describe_path(assessment["source"], self._target)
             for entry in history:
                 if entry["event"] == "proposed" and entry["attempt"] in kept:

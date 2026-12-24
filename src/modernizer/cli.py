@@ -9,7 +9,7 @@ from pathlib import Path
 
 from .evals import benchmark_problems, evaluate
 from .project import initialize
-from .runs import KNOWLEDGE, REPOSITORY, RunStore, Settings, advance, succeeded
+from .runs import DEFAULT_ATTEMPTS, KNOWLEDGE, REPOSITORY, RunStore, Settings, advance, succeeded
 from .tools import ToolError
 from .upgrade.fixer import default_model
 from .upgrade.frameworks import RECOMMENDED, label, parse_target
@@ -169,10 +169,13 @@ async def run_evaluation(arguments: argparse.Namespace) -> int:
     return 0
 
 
+_ATTEMPTS_HELP = f"{DEFAULT_ATTEMPTS['migration']}, and {DEFAULT_ATTEMPTS['upgrade']} for upgrades in the web app"
+
+
 def _parser() -> argparse.ArgumentParser:
     shared = argparse.ArgumentParser(add_help=False)
     shared.add_argument("--model", default="replay", help='"replay" or provider:model')
-    shared.add_argument("--max-attempts", type=int, default=3)
+    shared.add_argument("--max-attempts", type=int, help=f"Default: {_ATTEMPTS_HELP}")
     shared.add_argument(
         "--sandbox",
         choices=("docker", "local"),
@@ -198,7 +201,7 @@ def _parser() -> argparse.ArgumentParser:
     upgrade.add_argument("project", type=Path)
     upgrade.add_argument("--to", default=str(RECOMMENDED), help=f"Target version (default: {RECOMMENDED})")
     upgrade.add_argument("--model", help='provider:model to fix problems with, or "none" to only report them')
-    upgrade.add_argument("--max-attempts", type=int, default=5)
+    upgrade.add_argument("--max-attempts", type=int, help=f"Default: {DEFAULT_ATTEMPTS['upgrade']}")
     upgrade.add_argument(
         "--check",
         action="append",
@@ -258,7 +261,7 @@ def _init(arguments: argparse.Namespace) -> None:
 
 def _run_options(arguments: argparse.Namespace) -> dict:
     """The options that `run`, `serve` and `eval` share."""
-    if arguments.max_attempts < 1:
+    if arguments.max_attempts is not None and arguments.max_attempts < 1:
         raise _WrongArguments("--max-attempts must be at least 1")
     if arguments.model != "replay" and arguments.sandbox == "local" and not arguments.allow_unsafe_execution:
         raise _WrongArguments(
@@ -321,6 +324,8 @@ def _serve(arguments: argparse.Namespace) -> None:
 
 def _measure(arguments: argparse.Namespace) -> None:
     _run_options(arguments)
+    if arguments.max_attempts is None:
+        arguments.max_attempts = DEFAULT_ATTEMPTS["migration"]
     if arguments.repeats < 1:
         raise _WrongArguments("--repeats must be at least 1")
     if arguments.model == "replay" and arguments.max_attempts < 2:

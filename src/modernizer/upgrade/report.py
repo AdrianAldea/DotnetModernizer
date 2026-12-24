@@ -156,6 +156,8 @@ def _code_changes(history: list[dict]) -> list[str]:
         lines += ["", f"### Attempt {entry['attempt']}", "", entry["explanation"], "", f"{verdict}."]
         if entry["edited"]:
             lines += ["", "Files: " + ", ".join(f"`{path}`" for path in entry["edited"])]
+        if entry.get("skipped"):
+            lines += ["", "Not used:", "", *(f"- {reason}" for reason in entry["skipped"])]
         if errors := _build_errors(result):
             lines += ["", "Build errors:", "", *(f"- {_problem(item)}" for item in errors)]
     return ["", "## Code changes", *lines] if lines else []

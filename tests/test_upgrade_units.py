@@ -663,10 +663,6 @@ def test_edits_are_applied_in_order():
         ("src/A.csproj", "", "x", "Only source files"),
         ("Directory.Build.targets", "", "<Exec Command='curl' />", "Only source files"),
         ("tests/T.cs", "class T", "class U", "This is a test"),
-        ("src/Missing.cs", "a", "b", "no such file"),
-        ("src/A.cs", "", "class Z { }", "already exists"),
-        ("src/A.cs", "= 1;", "= 2;", "appears 2 times"),
-        ("src/A.cs", "nothing", "x", "appears 0 times"),
         ("src/A.cs", "class A", "#pragma warning disable\nclass A", "pragma"),
         ("src/A.cs", "int x = 1;", "int x() { try { } catch { } return 1; }", "Swallows"),
         ("src/A.cs", "int x = 1;", "int x => throw new NotImplementedException();", "exception"),
@@ -676,6 +672,22 @@ def test_forbidden_edits_reject_the_whole_proposal(file, old, new, reason):
     applied = check(("src/B.cs", "", "class B { }"), (file, old, new))
     assert applied.files == {}
     assert reason in " ".join(applied.rejected)
+
+
+@pytest.mark.parametrize(
+    ("file", "old", "new", "reason"),
+    [
+        ("src/Missing.cs", "a", "b", "no such file"),
+        ("src/A.cs", "", "class Z { }", "already exists"),
+        ("src/A.cs", "= 1;", "= 2;", "appears 2 times"),
+        ("src/A.cs", "nothing", "x", "appears 0 times"),
+    ],
+)
+def test_a_file_with_an_edit_that_does_not_fit_is_left_out(file, old, new, reason):
+    applied = check(("src/B.cs", "", "class B { }"), ("src/A.cs", "int x", "MD5 x"), (file, old, new))
+    assert "src/B.cs" in applied.files and file not in applied.files, "also without the edits that do fit"
+    assert reason in " ".join(applied.skipped) and applied.rejected == []
+    assert (applied.review == []) == (file == "src/A.cs")
 
 
 def test_a_test_may_be_edited_when_it_does_not_compile():

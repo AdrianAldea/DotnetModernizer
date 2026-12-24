@@ -145,6 +145,9 @@ function Attempts({ history }: { history: HistoryEntry[] }) {
         <h3>Attempt {entry.attempt}</h3>
         <p>{entry.explanation}</p>
         <p className="quiet">{verdict}.</p>
+        {entry.skipped && entry.skipped.length > 0 && (
+          <p className="quiet">Not used: {entry.skipped.join(". ")}.</p>
+        )}
         {result?.errors && (
           <details>
             <summary>Show the build errors</summary>

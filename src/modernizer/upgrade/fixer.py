@@ -133,22 +133,27 @@ _SENSITIVE = {
 @dataclass
 class Applied:
     files: dict[str, str] = field(default_factory=dict)  # the changed files with their full new text
-    rejected: list[str] = field(default_factory=list)
+    rejected: list[str] = field(default_factory=list)  # not allowed, so nothing of the proposal is used
+    skipped: list[str] = field(default_factory=list)  # edits that do not fit the file, which is left as it is
     review: list[dict] = field(default_factory=list)  # accepted, but a person should look at it
 
 
 def guard(proposal: Proposal, read, known: set[str], test_files: set[str], broken: set[str]) -> Applied:
     """Check a proposal and apply it. `read` returns the current text of a file.
 
-    A proposal is accepted or rejected as a whole, because half of a fix is hard to reason about.
+    One edit that is not allowed rejects the whole proposal. A file with an edit that does not fit is left out.
+    The build and the comparison with the old version decide whether the rest is good on its own.
     """
-    result = Applied()
+    result, misfits = Applied(), {}
     for edit in proposal.edits:
         file = PurePosixPath(edit.file).as_posix()
         exists = file in known or file in result.files
         before = (result.files.get(file) or read(file)) if exists and _is_source(file) else ""
-        if reason := _why_not_edit(edit, file, exists, before, file in test_files and file not in broken):
+        if reason := _why_forbidden(file, file in test_files and file not in broken):
             result.rejected.append(f"{file}: {reason}")
+            continue
+        if reason := _why_misfit(edit, exists, before):
+            misfits.setdefault(file, f"{file}: {reason}")
             continue
         after = before.replace(_unix(edit.old), _unix(edit.new)) if edit.old else edit.new
         result.rejected += [f"{file}: {reason}" for reason in _added(_HIDES_PROBLEMS, before, after)]
@@ -158,6 +163,9 @@ def guard(proposal: Proposal, read, known: set[str], test_files: set[str], broke
         result.files[file] = after
     if result.rejected:
         return Applied(rejected=result.rejected)
+    result.skipped = list(misfits.values())
+    result.files = {file: text for file, text in result.files.items() if file not in misfits}
+    result.review = [note for note in result.review if note["file"] not in misfits]
     return result
 
 
@@ -166,11 +174,13 @@ def _is_source(file: str) -> bool:
     return not path.is_absolute() and ".." not in path.parts and path.suffix.lower() in SOURCE_SUFFIXES
 
 
-def _why_not_edit(edit: Edit, file: str, exists: bool, before: str, is_protected: bool) -> str:
+def _why_forbidden(file: str, is_protected: bool) -> str:
     if not _is_source(file):
         return "Only source files inside the solution may be edited"
-    if is_protected:
-        return "This is a test. Tests may only be edited when they do not compile"
+    return "This is a test. Tests may only be edited when they do not compile" if is_protected else ""
+
+
+def _why_misfit(edit: Edit, exists: bool, before: str) -> str:
     if not edit.old:
         return "The file already exists, so `old` must not be empty" if exists else ""
     if not exists:
