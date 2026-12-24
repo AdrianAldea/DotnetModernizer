@@ -1,6 +1,6 @@
 # dotnet-modernizer
 
-Moves .NET code forward with LangGraph workflows: `upgrade` moves a solution from .NET Framework, .NET Core or .NET to a newer .NET version, `run` rewrites single files and SQL Server scripts. A portfolio project: clear code and honest measurements matter more than feature count.
+Moves .NET code forward with LangGraph workflows: `upgrade` moves a solution from .NET Framework, .NET Core or .NET to a newer .NET version, `run` rewrites single files and SQL Server scripts. Clear code and honest measurements matter more than feature count.
 
 The owner is a senior .NET developer who is new to Python. Explain Python idioms briefly when they differ from C#.
 
