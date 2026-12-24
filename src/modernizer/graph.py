@@ -285,7 +285,9 @@ def build_graph(
     graph.add_node("migrate", build_unit_graph(project, tools, generator, knowledge, max_attempts))
     graph.add_node("integrate", integrate)
     graph.add_conditional_edges(START, fan_out_analysis, ["analyze_csharp", "analyze_sql"])
-    graph.add_edge(["analyze_csharp", "analyze_sql"], "plan")
+    # Two edges and not one with a list: a list waits for both nodes, and a project may have only C# or only SQL.
+    graph.add_edge("analyze_csharp", "plan")
+    graph.add_edge("analyze_sql", "plan")
     graph.add_edge("plan", "approve")
     graph.add_edge("migrate", "dispatch")
     graph.add_edge("integrate", END)

@@ -4,11 +4,12 @@ from pathlib import Path
 
 import pytest
 from langchain_core.messages import AIMessage
+from langgraph.checkpoint.memory import InMemorySaver
 
 from modernizer import cli
 from modernizer.characterization import Cases, write_harness
 from modernizer.evals import interval, load_cases
-from modernizer.graph import build_unit_graph
+from modernizer.graph import build_graph, build_unit_graph
 from modernizer.knowledge import KnowledgeBase
 from modernizer.models import AnswerError, Candidate, LiveGenerator, Reflection, Usage, create_model
 from modernizer.planner import build_plan, ready_units, upstream
@@ -352,6 +353,22 @@ async def test_a_prompt_that_ollama_refuses_as_too_long_is_an_unusable_answer():
     with pytest.raises(AnswerError, match="OLLAMA_CONTEXT_LENGTH") as raised:
         await LiveGenerator(Refusing(None, 1024), "Orders").migrate({"unit": {"kind": "sql"}})
     assert raised.value.usage.calls == 1
+
+
+@pytest.mark.parametrize("file", ["a.sql", "A.cs"])
+async def test_a_project_in_one_language_gets_a_plan(tmp_path, file):
+    class Tools:
+        async def call(self, server, tool, **arguments):
+            if tool == "analyze_tsql":
+                return analyze_tsql(**arguments)
+            return {"": {file: {"dependsOn": [], "risks": [], "api": []}}}
+
+    (tmp_path / file).write_text("SELECT 1")
+    (tmp_path / "modernizer.json").write_text('{"name": "x", "root_namespace": "X"}')
+    knowledge = KnowledgeBase(None, tmp_path / "lessons")
+    graph = build_graph(Project.load(tmp_path), Tools(), None, knowledge, checkpointer=InMemorySaver())
+    paused = await graph.ainvoke({}, {"configurable": {"thread_id": "test"}})
+    assert [unit["id"] for unit in paused["__interrupt__"][0].value["plan"]] == [file]
 
 
 async def test_an_unusable_answer_is_a_failed_attempt_and_not_a_crash(tmp_path):
