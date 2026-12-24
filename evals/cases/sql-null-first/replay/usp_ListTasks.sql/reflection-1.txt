@@ -1,0 +1,1 @@
+SQL Server sorts NULL first in ascending order and PostgreSQL sorts it last. Add NULLS FIRST.

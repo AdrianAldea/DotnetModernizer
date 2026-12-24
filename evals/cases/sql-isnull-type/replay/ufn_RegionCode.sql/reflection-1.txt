@@ -1,0 +1,1 @@
+ISNULL returns the type of its first argument, so a VARCHAR(3) parameter cuts 'UNKNOWN' to 'UNK'. COALESCE does not.

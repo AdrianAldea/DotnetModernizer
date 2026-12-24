@@ -1,0 +1,7 @@
+CREATE FUNCTION [dbo].[ufn_CodesMatch] (@Left VARCHAR(20), @Right VARCHAR(20))
+RETURNS BIT
+AS
+BEGIN
+    RETURN CASE WHEN @Left = @Right THEN 1 ELSE 0 END;
+END
+GO

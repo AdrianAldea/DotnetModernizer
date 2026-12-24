@@ -1,0 +1,6 @@
+namespace Migrated;
+
+public sealed class DeliveryStats
+{
+    public decimal AverageDays(int totalDays, int orders) => orders == 0 ? 0 : (decimal)totalDays / orders;
+}

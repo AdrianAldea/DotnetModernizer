@@ -1,0 +1,6 @@
+namespace Migrated;
+
+public sealed class StatusFilter
+{
+    public string[] WithoutCancelled(string[] statuses) => [.. statuses.Where(status => status != "Cancelled")];
+}

@@ -1,0 +1,12 @@
+{
+  "name": "sql-concat-null",
+  "root_namespace": "Migrated",
+  "csharp_dir": "src",
+  "sql_dir": "sql",
+  "contracts": {
+    "ufn_FullName.sql": "Function full_name(p_first varchar, p_middle varchar, p_last varchar) returning text."
+  },
+  "sql_checks": {
+    "ufn_FullName.sql": "checks/check.sql"
+  }
+}

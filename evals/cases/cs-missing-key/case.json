@@ -1,0 +1,6 @@
+{
+  "trap": "Hashtable returns null for a missing key; Dictionary throws",
+  "notes": [
+    "collections"
+  ]
+}

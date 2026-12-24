@@ -1,0 +1,6 @@
+CREATE FUNCTION average_rating(p_product_id integer)
+RETURNS numeric
+LANGUAGE sql STABLE
+AS $$
+    SELECT trunc(avg(r.rating)) FROM reviews r WHERE r.product_id = p_product_id;
+$$;

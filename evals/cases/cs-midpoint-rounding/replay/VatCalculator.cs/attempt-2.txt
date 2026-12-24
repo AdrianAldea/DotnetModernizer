@@ -1,0 +1,6 @@
+namespace Migrated;
+
+public sealed class VatCalculator
+{
+    public decimal Vat(decimal net) => Math.Round(net * 0.19m, 2, MidpointRounding.ToEven);
+}

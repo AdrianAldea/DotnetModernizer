@@ -1,0 +1,4 @@
+{
+  "trap": "Convert.ToInt32 rounds; a cast truncates",
+  "notes": []
+}

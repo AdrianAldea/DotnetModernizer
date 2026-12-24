@@ -1,0 +1,1 @@
+The comparison is >=, so the last of several equal maximums wins.

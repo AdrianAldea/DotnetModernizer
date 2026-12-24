@@ -1,0 +1,78 @@
+import { useState } from "react";
+import type { Overview, RunStatus } from "./api";
+
+export const RUN_STATUS: Record<RunStatus, string> = {
+  running: "Running",
+  waiting: "Waiting for your approval",
+  paused: "Paused",
+  failed: "Stopped by an error",
+  rejected: "Plan rejected",
+  finished: "Finished",
+};
+
+interface Props {
+  overview: Overview;
+  onStart: (project: string, target: number) => void;
+}
+
+export function StartView({ overview, onStart }: Props) {
+  const [target, setTarget] = useState(overview.recommended);
+  return (
+    <main className="start">
+      <h1>Move .NET code forward</h1>
+      <p className="lead">
+        You get a plan first. Your code does not run until you approve it, and your original files are never changed.
+      </p>
+      <ul className="projects">
+        {overview.projects.map(({ name, kind }) => (
+          <li key={name}>
+            <span className="file">{name}</span>
+            {kind === "upgrade" ? (
+              <span className="choice">
+                <label>
+                  Upgrade to{" "}
+                  <select value={target} onChange={(event) => setTarget(Number(event.target.value))}>
+                    {overview.targets.map((version) => (
+                      <option key={version} value={version}>
+                        .NET {version}
+                        {version === overview.recommended ? " (long-term support)" : ""}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <button className="primary" onClick={() => onStart(name, target)}>
+                  Plan upgrade
+                </button>
+              </span>
+            ) : (
+              <button className="primary" onClick={() => onStart(name, target)}>
+                Plan migration
+              </button>
+            )}
+          </li>
+        ))}
+      </ul>
+      {overview.model === "replay" && (
+        <p className="notice">
+          No AI model is connected. The sample projects use recorded answers. For other solutions, problems are
+          reported but not fixed.
+        </p>
+      )}
+
+      {overview.runs.length > 0 && (
+        <section>
+          <h2>Earlier runs</h2>
+          <ul className="runs">
+            {overview.runs.map((run) => (
+              <li key={run.id}>
+                <a href={`#${run.id}`}>{run.project}</a>
+                <span>{RUN_STATUS[run.status]}</span>
+                <span className="quiet">{run.summary}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+    </main>
+  );
+}

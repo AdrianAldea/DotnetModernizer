@@ -2,5 +2,12 @@
   "name": "old-encoding",
   "root_namespace": "OldEncoding",
   "csharp_dir": "src",
-  "sql_dir": "sql"
+  "sql_dir": "sql",
+  "behavior_checks": {
+    "Labels.cs": {
+      "cases": "checks/cases.json",
+      "legacy_files": ["Labels.cs"],
+      "legacy_namespaces": ["LegacyOldEncoding"]
+    }
+  }
 }

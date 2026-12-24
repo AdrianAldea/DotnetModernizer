@@ -1,1 +1,29 @@
-[0, 99.99, 100, 250]
+{
+  "call": "new DiscountCalculator().Discount(amount).ToString(\"0.00\")",
+  "cases": [
+    {
+      "name": "nothing",
+      "given": {
+        "amount": "0m"
+      }
+    },
+    {
+      "name": "just below 100",
+      "given": {
+        "amount": "99.99m"
+      }
+    },
+    {
+      "name": "exactly 100",
+      "given": {
+        "amount": "100m"
+      }
+    },
+    {
+      "name": "above 100",
+      "given": {
+        "amount": "250m"
+      }
+    }
+  ]
+}

@@ -1,0 +1,6 @@
+CREATE FUNCTION code_length(p_code varchar)
+RETURNS integer
+LANGUAGE sql STABLE
+AS $$
+    SELECT length(rtrim(p_code, ' '));
+$$;

@@ -1,0 +1,6 @@
+CREATE FUNCTION codes_match(p_left varchar, p_right varchar)
+RETURNS boolean
+LANGUAGE sql STABLE
+AS $$
+    SELECT coalesce(rtrim(p_left, ' ') = rtrim(p_right, ' '), false);
+$$;

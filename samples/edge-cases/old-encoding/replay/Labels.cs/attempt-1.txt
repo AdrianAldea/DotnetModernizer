@@ -1,0 +1,6 @@
+namespace OldEncoding;
+
+public static class Labels
+{
+    public const string Street = "Straße";
+}

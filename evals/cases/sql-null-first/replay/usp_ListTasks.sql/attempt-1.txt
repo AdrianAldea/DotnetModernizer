@@ -1,0 +1,6 @@
+CREATE FUNCTION list_tasks()
+RETURNS TABLE (task_id integer)
+LANGUAGE sql STABLE
+AS $$
+    SELECT t.task_id FROM tasks t ORDER BY t.due_date, t.task_id;
+$$;

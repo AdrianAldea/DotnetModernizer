@@ -1,0 +1,6 @@
+{
+  "trap": "NULL order in ascending sorts",
+  "notes": [
+    "null-ordering"
+  ]
+}

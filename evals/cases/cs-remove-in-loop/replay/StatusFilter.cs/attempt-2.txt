@@ -1,0 +1,18 @@
+namespace Migrated;
+
+public sealed class StatusFilter
+{
+    // Legacy quirk: the entry right after a removed one is not checked.
+    public string[] WithoutCancelled(string[] statuses)
+    {
+        var list = new List<string>(statuses);
+        for (var i = 0; i < list.Count; i++)
+        {
+            if (list[i] == "Cancelled")
+            {
+                list.RemoveAt(i);
+            }
+        }
+        return [.. list];
+    }
+}

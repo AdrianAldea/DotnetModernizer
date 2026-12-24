@@ -1,0 +1,1 @@
+Each date is computed from the previous one, so January 31 becomes the 28th and stays there. Do not compute from the start date.

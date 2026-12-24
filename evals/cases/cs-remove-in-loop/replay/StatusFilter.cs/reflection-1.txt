@@ -1,0 +1,1 @@
+Removing by index skips the next element, so one of two adjacent matches survives. Keep the loop.

@@ -1,0 +1,14 @@
+namespace Migrated;
+
+public sealed class Installments
+{
+    public IReadOnlyList<DateTime> DueDates(DateTime start, int count)
+    {
+        var dates = new List<DateTime>(count);
+        for (var date = start.AddMonths(1); dates.Count < count; date = date.AddMonths(1))
+        {
+            dates.Add(date);
+        }
+        return dates;
+    }
+}

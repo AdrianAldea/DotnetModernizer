@@ -1,0 +1,7 @@
+namespace Migrated;
+
+public sealed class Installments
+{
+    public IReadOnlyList<DateTime> DueDates(DateTime start, int count) =>
+        [.. Enumerable.Range(1, count).Select(month => start.AddMonths(month))];
+}

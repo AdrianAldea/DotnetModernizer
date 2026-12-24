@@ -1,0 +1,1 @@
+AVG over an INT column returns an INT in SQL Server, so decimals are cut off. Use trunc(avg(x)).

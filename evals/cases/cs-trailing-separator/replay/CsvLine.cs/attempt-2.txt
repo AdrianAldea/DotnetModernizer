@@ -1,0 +1,7 @@
+namespace Migrated;
+
+public sealed class CsvLine
+{
+    // Every value ends with a separator, including the last one.
+    public string Format(string[] values) => string.Concat(values.Select(value => value + ";"));
+}

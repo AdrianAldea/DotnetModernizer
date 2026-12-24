@@ -5,9 +5,13 @@
   "sql_dir": "sql",
   "behavior_checks": {
     "DiscountCalculator.cs": {
-      "harness": "checks/Harness.cs",
       "cases": "checks/cases.json",
-      "legacy_files": ["DiscountCalculator.cs"]
+      "legacy_files": [
+        "DiscountCalculator.cs"
+      ],
+      "legacy_namespaces": [
+        "LegacyHidden"
+      ]
     }
   }
 }

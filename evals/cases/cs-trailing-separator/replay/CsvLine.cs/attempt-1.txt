@@ -1,0 +1,6 @@
+namespace Migrated;
+
+public sealed class CsvLine
+{
+    public string Format(string[] values) => string.Join(';', values);
+}

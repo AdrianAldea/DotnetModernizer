@@ -1,0 +1,18 @@
+{
+  "name": "cs-static-state",
+  "root_namespace": "Migrated",
+  "csharp_dir": "src",
+  "sql_dir": "sql",
+  "contracts": {
+    "InvoiceNumbers.cs": "class InvoiceNumbers with a public parameterless constructor and `string Next()`."
+  },
+  "behavior_checks": {
+    "InvoiceNumbers.cs": {
+      "harness": "checks/Harness.cs",
+      "cases": "checks/cases.json",
+      "legacy_files": [
+        "InvoiceNumbers.cs"
+      ]
+    }
+  }
+}

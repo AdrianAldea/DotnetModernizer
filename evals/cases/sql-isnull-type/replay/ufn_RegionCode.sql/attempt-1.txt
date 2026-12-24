@@ -1,0 +1,6 @@
+CREATE FUNCTION region_code(p_region varchar)
+RETURNS text
+LANGUAGE sql STABLE
+AS $$
+    SELECT coalesce(p_region, 'UNKNOWN');
+$$;

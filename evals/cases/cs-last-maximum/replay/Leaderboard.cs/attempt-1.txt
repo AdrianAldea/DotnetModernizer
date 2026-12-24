@@ -1,0 +1,7 @@
+namespace Migrated;
+
+public sealed class Leaderboard
+{
+    public string? Winner(string[] names, int[] scores) =>
+        names.Zip(scores).OrderByDescending(entry => entry.Second).Select(entry => entry.First).FirstOrDefault();
+}

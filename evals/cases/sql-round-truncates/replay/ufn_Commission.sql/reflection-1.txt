@@ -1,0 +1,1 @@
+A non-zero third argument makes ROUND truncate. Use trunc(value, 2).

@@ -1,0 +1,15 @@
+{
+  "name": "sql-top-with-ties",
+  "root_namespace": "Migrated",
+  "csharp_dir": "src",
+  "sql_dir": "sql",
+  "contracts": {
+    "usp_TopSellers.sql": "Function top_sellers() returning one column, seller_id integer."
+  },
+  "sql_checks": {
+    "usp_TopSellers.sql": "checks/check.sql"
+  },
+  "sql_setup": {
+    "usp_TopSellers.sql": "checks/setup.sql"
+  }
+}

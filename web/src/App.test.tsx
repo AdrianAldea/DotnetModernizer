@@ -1,0 +1,194 @@
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import type { MigrationRun, Run, Unit, UpgradeRun } from "./api";
+import { App } from "./App";
+
+const unit = (values: Partial<Unit>): Unit => ({
+  id: "A.cs",
+  kind: "csharp",
+  sources: ["A.cs"],
+  target: "A.cs",
+  depends_on: [],
+  risks: [{ id: "x", description: "Implicit rounding", line: 7, file: "A.cs" }],
+  status: "pending",
+  step: null,
+  evidence: "",
+  level: "",
+  legacy: "class Old { }",
+  code: "",
+  attempts: 0,
+  history: [],
+  ...values,
+});
+
+const run = (values: Partial<MigrationRun>): MigrationRun => ({
+  id: "abc",
+  kind: "migration",
+  summary: "",
+  project: "shop",
+  model: "replay",
+  sandbox: "docker",
+  out: "/out/abc",
+  status: "waiting",
+  error: "",
+  warning: "",
+  units: [unit({})],
+  metrics: {
+    units: 1,
+    passed: 0,
+    passed_first_attempt: 0,
+    passed_after_reflection: 0,
+    input_tokens: 0,
+    output_tokens: 0,
+  },
+  integration: null,
+  ...values,
+});
+
+let server: Run;
+const calls: [string, unknown][] = [];
+
+beforeEach(() => {
+  calls.length = 0;
+  window.location.hash = "abc";
+  vi.stubGlobal("fetch", async (path: string, options?: RequestInit) => {
+    if (options) calls.push([path, JSON.parse(options.body as string)]);
+    return new Response(JSON.stringify(options ? { id: "abc" } : server));
+  });
+});
+afterEach(cleanup);
+
+test("a plan shows its risks and sends the approval", async () => {
+  server = run({});
+  render(<App />);
+  expect(await screen.findByText("Implicit rounding")).toBeTruthy();
+  await userEvent.click(screen.getByRole("button", { name: "Approve and migrate" }));
+  expect(calls).toEqual([["/api/runs/abc/decision", { approved: true }]]);
+});
+
+test("a compiled file is not presented as verified", async () => {
+  server = run({
+    status: "finished",
+    units: [
+      unit({ status: "passed", level: "compiled", evidence: "Compiles only", code: "class New { }" }),
+      unit({ id: "B.cs", status: "escalated", level: "behavior", evidence: "Rejected", code: "class Bad { }" }),
+    ],
+  });
+  render(<App />);
+  const files = await screen.findByRole("navigation");
+  expect(within(files).getByText("Compiles")).toBeTruthy();
+  expect(within(files).queryByText("Verified")).toBeNull();
+  await userEvent.click(within(files).getByText("B.cs"));
+  expect(screen.getByText("Rejected version")).toBeTruthy();
+});
+
+test("a rejected attempt shows the failure, the lesson and the correction", async () => {
+  const failed = { attempt: 1, level: "behavior", failure: "60.12 | 60.13", lesson: "Round to even.", code: "AwayFromZero" };
+  server = run({
+    status: "finished",
+    units: [unit({ status: "passed", level: "behavior", code: "ToEven", attempts: 2, history: [failed] })],
+  });
+  render(<App />);
+  expect(await screen.findByText("60.12 | 60.13")).toBeTruthy();
+  expect(screen.getByText("Round to even.")).toBeTruthy();
+  expect(screen.getByText(/- AwayFromZero/).className).toBe("removed");
+  expect(screen.getByText(/\+ ToEven/).className).toBe("added");
+});
+
+test("a stopped run explains why and can continue", async () => {
+  server = run({ status: "failed", error: "Start Docker, then try again." });
+  render(<App />);
+  expect(await screen.findByText("Start Docker, then try again.")).toBeTruthy();
+  await userEvent.click(screen.getByRole("button", { name: "Continue run" }));
+  expect(calls[0]?.[0]).toBe("/api/runs/abc/continue");
+});
+
+test("a lost server gives advice", async () => {
+  vi.stubGlobal("fetch", () => Promise.reject(new TypeError()));
+  render(<App />);
+  await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("modernizer serve"));
+});
+
+const upgrade = (values: Partial<UpgradeRun>): UpgradeRun => ({
+  id: "abc",
+  kind: "upgrade",
+  project: "shop",
+  model: "replay",
+  sandbox: "docker",
+  out: "/out/abc",
+  status: "waiting",
+  error: "",
+  warning: "",
+  summary: "",
+  target: 10,
+  step: null,
+  assessment: {
+    source: 6,
+    target: 10,
+    tests: [],
+    programs: [],
+    changes: [{ file: "App.csproj", text: "net6.0 becomes net10.0" }],
+    manual: [],
+    packages: {},
+    findings: [{ id: "x", since: 9, description: "Casts saturate", file: "A.cs", line: 3 }],
+    warning: "",
+  },
+  outcome: "",
+  evidence: "",
+  problems: [],
+  history: [],
+  review: [],
+  remaining: [],
+  unstable: [],
+  baseline_note: "",
+  files: [{ path: "App.csproj", before: "net6.0\n", after: "net10.0\n", by_ai: false }],
+  ...values,
+});
+
+test("an upgrade plan names the risks and warns when nothing is compared", async () => {
+  server = upgrade({});
+  render(<App />);
+  expect(await screen.findByText(/1 place in your code can behave differently on .NET 10/)).toBeTruthy();
+  expect(screen.getByText(/changed behavior goes unnoticed/)).toBeTruthy();
+  await userEvent.click(screen.getByRole("button", { name: "App.csproj" }));
+  expect(screen.getByText(/\+ net10.0/).className).toBe("added");
+  await userEvent.click(screen.getByRole("button", { name: "Approve and upgrade" }));
+  expect(calls).toEqual([["/api/runs/abc/decision", { approved: true }]]);
+});
+
+test("old versions have their real names, and equal findings are grouped", async () => {
+  const finding = { id: "a", since: 1, description: "Delegates throw", file: "A.cs", line: 3 };
+  const findings = [finding, { ...finding, line: 9 }, { ...finding, id: "b", since: 3, description: "More digits" }];
+  const plan = upgrade({}).assessment!;
+  server = upgrade({ assessment: { ...plan, source: 0, findings } });
+  render(<App />);
+  expect(await screen.findByText("shop: .NET Framework to .NET 10")).toBeTruthy();
+  expect(screen.getAllByText(/Delegates throw \(in .NET, unlike .NET Framework\)/)).toHaveLength(1);
+  expect(screen.getByText("A.cs:9")).toBeTruthy();
+  expect(screen.getByText(/More digits \(since .NET Core 3.0\)/)).toBeTruthy();
+});
+
+test("attempts show whether they were kept, undone or rejected", async () => {
+  const problem = { kind: "behavior" as const, message: "before: a | now: b", file: "", line: 0, code: "" };
+  server = upgrade({
+    status: "finished",
+    outcome: "incomplete",
+    evidence: "It builds, but it behaves differently.",
+    baseline_note: "The old version ran on Mono.",
+    problems: [problem],
+    history: [
+      { attempt: 1, event: "proposed", explanation: "First", edited: ["A.cs"], reasons: [] },
+      { attempt: 1, event: "undone", problems: [problem] },
+      { attempt: 2, event: "rejected", explanation: "Second", edited: [], reasons: ["A.cs: This is a test"] },
+      { attempt: 3, event: "proposed", explanation: "Third", edited: ["A.cs"], reasons: [] },
+      { attempt: 3, event: "kept", problems: [problem] },
+    ],
+  });
+  render(<App />);
+  expect(await screen.findByText(/Undone, because it did not improve/)).toBeTruthy();
+  expect(screen.getByText(/Rejected before it was tried. A.cs: This is a test/)).toBeTruthy();
+  expect(screen.getByText("Kept, with 1 problem left.")).toBeTruthy();
+  expect(screen.getByText("The old version ran on Mono.")).toBeTruthy();
+  expect(screen.getByText("It builds, but it behaves differently.").closest(".result-bad")).toBeTruthy();
+});

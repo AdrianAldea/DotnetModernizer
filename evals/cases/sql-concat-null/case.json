@@ -1,0 +1,4 @@
+{
+  "trap": "NULL propagation lost by concat functions",
+  "notes": []
+}

@@ -1,0 +1,1 @@
+In T-SQL, + returns NULL when any part is NULL. The || operator does the same; concat and concat_ws do not.

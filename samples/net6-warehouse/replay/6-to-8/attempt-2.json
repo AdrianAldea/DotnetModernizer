@@ -1,0 +1,17 @@
+{
+  "explanation": "Personal is now the Documents folder, so UserProfile is used. The password API keeps SHA1, which the old constructor used.",
+  "read": [],
+  "edits": [
+    {
+      "file": "src/Warehouse/ExportFolder.cs",
+      "old": "SpecialFolder.Personal",
+      "new": "SpecialFolder.UserProfile"
+    },
+    {
+      "file": "src/Warehouse/PasswordHasher.cs",
+      "old": "        using var derive = new Rfc2898DeriveBytes(password, salt, 10_000);\n        return Convert.ToBase64String(derive.GetBytes(32));\n",
+      "new": "        // SHA1 is what the old constructor used. Another algorithm would invalidate all stored hashes.\n        var key = Rfc2898DeriveBytes.Pbkdf2(password, salt, 10_000, HashAlgorithmName.SHA1, 32);\n        return Convert.ToBase64String(key);\n"
+    }
+  ],
+  "packages": []
+}

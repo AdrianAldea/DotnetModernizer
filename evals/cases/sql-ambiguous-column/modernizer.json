@@ -1,0 +1,15 @@
+{
+  "name": "sql-ambiguous-column",
+  "root_namespace": "Migrated",
+  "csharp_dir": "src",
+  "sql_dir": "sql",
+  "contracts": {
+    "usp_GetOpenInvoices.sql": "PL/pgSQL function get_open_invoices(p_customer_id integer) returning columns invoice_id integer and amount numeric."
+  },
+  "sql_checks": {
+    "usp_GetOpenInvoices.sql": "checks/check.sql"
+  },
+  "sql_setup": {
+    "usp_GetOpenInvoices.sql": "checks/setup.sql"
+  }
+}

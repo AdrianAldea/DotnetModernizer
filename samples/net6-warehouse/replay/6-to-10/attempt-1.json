@@ -1,0 +1,17 @@
+{
+  "explanation": "BinaryFormatter is no longer available. The clone goes through System.Text.Json instead.",
+  "read": [],
+  "edits": [
+    {
+      "file": "src/Warehouse/ProductCloner.cs",
+      "old": "using System.Runtime.Serialization.Formatters.Binary;",
+      "new": "using System.Text.Json;"
+    },
+    {
+      "file": "src/Warehouse/ProductCloner.cs",
+      "old": "        using var stream = new MemoryStream();\n        var formatter = new BinaryFormatter();\n#pragma warning disable SYSLIB0011\n        formatter.Serialize(stream, product);\n        stream.Position = 0;\n        return (Product)formatter.Deserialize(stream);\n#pragma warning restore SYSLIB0011\n",
+      "new": "        var json = JsonSerializer.SerializeToUtf8Bytes(product);\n        return JsonSerializer.Deserialize<Product>(json)!;\n"
+    }
+  ],
+  "packages": []
+}

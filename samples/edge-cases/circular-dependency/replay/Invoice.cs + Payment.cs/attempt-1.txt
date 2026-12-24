@@ -1,0 +1,11 @@
+namespace Circular;
+
+public sealed class Invoice
+{
+    public Payment? LastPayment { get; set; }
+}
+
+public sealed class Payment
+{
+    public Invoice? Invoice { get; set; }
+}

@@ -1,58 +1,250 @@
 import json
+import signal
 from pathlib import Path
 
 import pytest
+from langchain_core.messages import AIMessage
+from langgraph.checkpoint.memory import InMemorySaver
 
-from modernizer.checks import check
+from modernizer import cli
+from modernizer.characterization import Cases, write_harness
+from modernizer.evals import interval, load_cases
+from modernizer.graph import build_graph, build_unit_graph
 from modernizer.knowledge import KnowledgeBase
-from modernizer.models import Candidate, LiveGenerator, Reflection
-from modernizer.planner import PlanError, build_plan, ready_units, upstream
-from modernizer.policy import violations
-from modernizer.project import Project, ProjectError
-from modernizer.report import write_report
-from modernizer.servers.analysis import analyze_csharp, analyze_tsql
+from modernizer.models import AnswerError, Candidate, LiveGenerator, Reflection, Usage, create_model
+from modernizer.planner import build_plan, ready_units, upstream
+from modernizer.policy import redact, violations
+from modernizer.project import Project, decode, initialize
+from modernizer.report import evidence, metrics
+from modernizer.runs import RunStore, Settings
+from modernizer.servers.analysis import analyze_tsql
 
 ROOT = Path(__file__).parents[1]
 SAMPLE = ROOT / "samples/legacy-orders"
 
 
-def analysis(declares, references=()):
-    return {"kind": "csharp", "path": "x", "declares": list(declares), "references": list(references), "risks": []}
+def analysis(name, *depends_on):
+    return {"kind": "csharp", "path": f"src/{name}", "dependsOn": list(depends_on), "risks": [], "api": [name]}
 
 
-def test_csharp_analysis_finds_dependencies_and_risks():
-    result = analyze_csharp((SAMPLE / "src/OrderRepository.cs").read_text())
-    assert result["declares"] == ["OrderRepository"]
-    assert {"Customer", "Order"} <= set(result["references"])
-    risks = {risk["id"] for risk in result["risks"]}
-    assert risks == {"sqlclient", "dataset", "sql-concatenation", "configuration-manager"}
+def plan_for(analyses):
+    return build_plan(analyses, Project.load(SAMPLE))
 
 
 def test_tsql_analysis_ignores_comments_and_brackets():
-    result = analyze_tsql("-- FROM Ghost\nCREATE PROCEDURE [dbo].[P] AS SELECT * FROM [dbo].[Orders]")
+    result = analyze_tsql("-- FROM Ghost\nCREATE PROCEDURE [dbo].[P] AS SELECT dbo.F(1) FROM [dbo].[Orders]")
     assert result["declares"] == ["P"]
-    assert result["references"] == ["Orders"]
+    assert result["references"] == ["F", "Orders"]
+
+
+def test_tsql_analysis_reads_names_with_spaces():
+    result = analyze_tsql("CREATE OR ALTER PROC [dbo].[Get All] AS SELECT * FROM dbo.[Order Details]; EXECUTE Other")
+    assert result["declares"] == ["Get All"]
+    assert result["references"] == ["Order Details", "Other"]
 
 
 def test_plan_orders_dependencies_first():
-    analyses = {"C": analysis("C", "B"), "B": analysis("B", "A"), "A": analysis("A")}
-    plan = build_plan(analyses, {name: name for name in analyses})
-    assert [unit["id"] for unit in plan] == ["A", "B", "C"]
-    assert upstream(plan, "C") == ["A", "B"]
+    plan = plan_for({"C.cs": analysis("C.cs", "B.cs"), "B.cs": analysis("B.cs", "A.cs"), "A.cs": analysis("A.cs")})
+    assert [unit["id"] for unit in plan] == ["A.cs", "B.cs", "C.cs"]
+    assert upstream(plan, "C.cs") == ["A.cs", "B.cs"]
 
 
-def test_plan_rejects_cycles():
-    analyses = {"A": analysis("A", "B"), "B": analysis("B", "A")}
-    with pytest.raises(PlanError, match="depend on each other"):
-        build_plan(analyses, {"A": "A", "B": "B"})
+def test_files_that_depend_on_each_other_become_one_unit():
+    analyses = {
+        "Top.cs": analysis("Top.cs", "X/A.cs"),
+        "X/A.cs": analysis("X/A.cs", "X/B.cs"),
+        "X/B.cs": analysis("X/B.cs", "X/C.cs"),
+        "X/C.cs": analysis("X/C.cs", "X/A.cs", "Base.cs"),
+        "Base.cs": analysis("Base.cs"),
+    }
+    plan = plan_for(analyses)
+    assert [unit["id"] for unit in plan] == ["Base.cs", "X/A.cs + X/B.cs + X/C.cs", "Top.cs"]
+    group = plan[1]
+    assert group["target"] == "X/A_and_2_more.cs"
+    assert group["depends_on"] == ["Base.cs"]
+    assert plan[2]["depends_on"] == [group["id"]]
+
+
+def test_overlapping_cycles_are_merged_together():
+    analyses = {
+        "A.cs": analysis("A.cs", "B.cs"),
+        "B.cs": analysis("B.cs", "A.cs", "C.cs"),
+        "C.cs": analysis("C.cs", "B.cs"),
+    }
+    (unit,) = plan_for(analyses)
+    assert unit["sources"] == ["A.cs", "B.cs", "C.cs"]
 
 
 def test_failed_dependency_blocks_dependents():
-    analyses = {"B": analysis("B", "A"), "A": analysis("A"), "X": analysis("X")}
-    plan = build_plan(analyses, {name: name for name in analyses})
-    ready, blocked = ready_units(plan, {"A": {"status": "escalated"}})
-    assert [unit["id"] for unit in ready] == ["X"]
-    assert [unit["id"] for unit in blocked] == ["B"]
+    plan = plan_for({"B.cs": analysis("B.cs", "A.cs"), "A.cs": analysis("A.cs"), "X.cs": analysis("X.cs")})
+    ready, blocked = ready_units(plan, {"A.cs": {"status": "escalated"}})
+    assert [unit["id"] for unit in ready] == ["X.cs"]
+    assert [unit["id"] for unit in blocked] == ["B.cs"]
+
+
+def test_init_finds_sources_and_skips_generated_files(tmp_path):
+    for name in (
+        "Services/A.cs",
+        "bin/B.cs",
+        "obj/C.cs",
+        "Form.Designer.cs",
+        "App.Tests/T.cs",
+        "db/x.sql",
+        ".git/y.cs",
+    ):
+        path = tmp_path / "old-shop 2" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("")
+    project = initialize(tmp_path / "old-shop 2")
+    assert project.root_namespace == "Old.Shop"
+    assert [source["id"] for source in project.sources()] == ["Services/A.cs", "db/x.sql"]
+    with pytest.raises(ValueError, match="already exists"):
+        initialize(project.root)
+
+
+def test_missing_configuration_explains_what_to_do(tmp_path):
+    with pytest.raises(FileNotFoundError, match="modernizer init"):
+        Project.load(tmp_path)
+
+
+def configure(root, text=None, **settings):
+    (root / "a.sql").write_text("SELECT 1")
+    (root / "b.sql").write_text("SELECT 2")
+    config = json.dumps({"name": "x", "root_namespace": "X"} | settings) if text is None else text
+    (root / "modernizer.json").write_text(config, "utf-8-sig")  # Windows editors may add a BOM
+    return Project.load(root)
+
+
+@pytest.mark.parametrize(
+    ("settings", "message"),
+    [
+        ({"sql_checks": {"typo.sql": "check.sql"}}, "typo.sql"),
+        ({"sql_targets": {"a.sql": "b.sql"}}, "same target"),
+        ({"sql_targets": {"a.sql": "B.SQL"}}, "same target"),  # one file on Windows
+        ({"sql_targets": {"a.sql": "../a.sql"}}, "below the output folder"),
+        ({"sql_targets": {"a.sql": "C:\\a.sql"}}, "below the output folder"),
+        ({"sql_targets": {"a.sql": ""}}, "below the output folder"),
+        ({"text": "{"}, "is not valid"),
+    ],
+)
+def test_configuration_mistakes_are_errors(tmp_path, settings, message):
+    with pytest.raises(ValueError, match=message):
+        configure(tmp_path, **settings)
+
+
+@pytest.mark.parametrize(
+    ("cases", "message"),
+    [
+        ({"call": "x", "cases": []}, "at least 1 item"),
+        ({"call": "x", "cases": [{"name": "a"}, {"name": "a"}]}, "different names: a"),
+        ({"call": "x", "cases": [{"name": "a\nb"}]}, "match pattern"),
+        ({"call": "x", "cases": [{"name": "a", "input": {}}]}, "Extra inputs"),
+    ],
+)
+def test_mistakes_in_a_cases_file_are_found_at_the_start(tmp_path, cases, message):
+    (tmp_path / "cases.json").write_text(json.dumps(cases))
+    with pytest.raises(ValueError, match=message):
+        configure(tmp_path, behavior_checks={"a.sql": {"cases": "cases.json", "legacy_files": []}})
+
+
+def test_the_generated_harness_is_readable():
+    cases = Cases(call="Tax.Of(amount)", cases=[{"name": 'zero "rate"', "given": {"amount": "0m"}}])
+    code = write_harness(cases, "Shop", ["Old", "Old.Rules"])
+    assert "#if LEGACY\nusing Old;\nusing Old.Rules;\n#else\nusing Shop;\n#endif" in code
+    assert (
+        """        {
+            var amount = 0m;
+            yield return "zero \\"rate\\" => " + Observe(() => (object)(Tax.Of(amount)));
+        }
+"""
+        in code
+    )
+
+
+def test_valid_configuration_loads(tmp_path):
+    assert configure(tmp_path, sql_targets={"a.sql": "views/a.sql"}).target(["a.sql"]) == "views/a.sql"
+
+
+def test_lessons_from_recorded_answers_stay_away_from_live_models(tmp_path):
+    store = RunStore(tmp_path)
+    files = {
+        store.lessons(Settings(kind=kind, project=tmp_path, out=tmp_path, model=model))
+        for kind in ("migration", "upgrade")
+        for model in ("replay", "anthropic:x")
+    }
+    assert len(files) == 4
+
+
+@pytest.mark.parametrize("interruption", [KeyboardInterrupt, EOFError])
+def test_an_interrupted_run_says_how_to_continue(capsys, interruption):
+    async def interrupted():
+        raise interruption
+
+    with pytest.raises(SystemExit) as stopped:
+        cli._finish(interrupted(), "\nContinue with: modernizer resume abc")
+    assert stopped.value.code == 130
+    assert "modernizer resume abc" in capsys.readouterr().err
+
+
+def test_one_ctrl_c_is_enough_at_the_approval_question(monkeypatch, capsys):
+    def press_ctrl_c(_):
+        signal.raise_signal(signal.SIGINT)
+        pytest.fail("the question is still waiting for an answer")
+
+    async def ask():
+        cli._ask_for_approval()
+
+    monkeypatch.setattr("builtins.input", press_ctrl_c)
+    with pytest.raises(SystemExit) as stopped:
+        cli._finish(ask(), "")
+    assert stopped.value.code == 130
+
+
+async def test_broken_setup_is_not_blamed_on_the_candidate():
+    class Tools:
+        async def call(self, server, tool, **arguments):
+            return {"ok": False, "details": ["setup failed: x"], "stage": "setup"}
+
+    class Generator:
+        async def migrate(self, request):
+            return Candidate(code="SELECT 1;"), Usage()
+
+    unit = {"id": "schema.sql", "kind": "sql", "sources": ["schema.sql"], "paths": ["sql/schema.sql"]}
+    unit |= {"target": "schema.sql", "risks": []}
+    graph = build_unit_graph(Project.load(SAMPLE), Tools(), Generator(), KnowledgeBase(ROOT / "knowledge", None), 3)
+    state = await graph.ainvoke({"unit": unit, "dependencies": {}})
+    assert state["results"]["schema.sql"]["status"] == "needs_review"
+
+
+def test_project_cannot_read_outside_its_folder():
+    with pytest.raises(ValueError, match="outside the project"):
+        Project.load(SAMPLE).read("../../pyproject.toml")
+
+
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig", "utf-16", "cp1252"])
+def test_old_file_encodings_are_read(encoding):
+    assert decode("// Größe".encode(encoding)) == "// Größe"
+
+
+def test_rejected_files_are_never_described_as_correct():
+    rejected = evidence({"status": "escalated", "level": "behavior"})
+    assert rejected == "Rejected: behaves differently from the legacy code"
+    assert "NOT tested" in evidence({"status": "passed", "level": "compiled"})
+
+
+def test_interval_is_wide_for_small_samples():
+    assert interval(0, 0) == (0.0, 1.0)
+    low, high = interval(6, 6)
+    assert 0.6 < low < 0.62 and high == 1.0
+
+
+def test_every_evaluation_case_is_complete():
+    cases = load_cases(ROOT / "evals/cases")
+    assert len(cases) == 24
+    notes = {path.stem for path in (ROOT / "knowledge").glob("*.md")}
+    for case in cases:
+        assert set(case.notes) <= notes, case.id
+        assert case.project.contracts, case.id
 
 
 @pytest.mark.parametrize(
@@ -72,6 +264,10 @@ def test_failed_dependency_blocks_dependents():
 )
 def test_policy_rejects(kind, code):
     assert violations(kind, code)
+
+
+def test_policy_allows_ordinary_messages():
+    assert violations("csharp", 'var m = "Delete " + name + $"Select {name}, then update " + "it";') == []
 
 
 def test_policy_accepts_final_recorded_answers():
@@ -103,138 +299,133 @@ def test_lessons_survive_a_restart_without_duplicates(tmp_path):
     assert KnowledgeBase(ROOT / "knowledge", file).search("frobnicate")[0].source == "lesson:A.cs"
 
 
-async def test_live_generator_sends_the_request_as_data():
-    class Model:
-        def __init__(self, schema=None):
-            self.schema = schema
+class FakeModel:
+    """Stands in for a LangChain chat model and gives the same reply to every call."""
 
-        def with_structured_output(self, schema, method):
-            return Model(schema)
+    def __init__(self, parsed, context=None, input_tokens=100, **metadata):
+        usage = {"input_tokens": input_tokens, "output_tokens": 20, "total_tokens": 0}
+        raw = AIMessage(content="", usage_metadata=usage, response_metadata=metadata)
+        self.reply = {"raw": raw, "parsed": parsed, "parsing_error": None}
+        self.num_ctx = context
+        self.messages = []
 
-        async def ainvoke(self, messages):
-            assert json.loads(messages[1][1])["unit"]["kind"] == "sql"
-            return Candidate(code="SELECT 1;") if self.schema is Candidate else Reflection(lesson="Because")
+    def with_structured_output(self, schema, method, include_raw):
+        assert method == "json_schema" and include_raw
+        return self
 
-    generator = LiveGenerator(Model(), "Orders")
+    async def ainvoke(self, messages):
+        self.messages = messages
+        return self.reply
+
+
+async def test_live_generator_sends_the_request_as_data_and_reports_usage():
     request = {"unit": {"kind": "sql"}}
-    assert (await generator.migrate(request)).code == "SELECT 1;"
-    assert await generator.reflect(request) == "Because"
+    model = FakeModel(Candidate(code="SELECT 1;"))
+    candidate, usage = await LiveGenerator(model, "Orders").migrate(request)
+    assert candidate.code == "SELECT 1;"
+    assert (usage.calls, usage.input_tokens, usage.output_tokens) == (1, 100, 20)
+    assert json.loads(model.messages[1][1]) == request
 
-
-def test_policy_allows_ordinary_messages():
-    assert violations("csharp", 'var m = "Delete " + name + $"Select {name}, then update " + "it";') == []
-
-
-def test_plan_does_not_confuse_a_variable_with_a_type():
-    files = {
-        "Order.cs": "class Order { void F(int customer) { } }",
-        "Customer.cs": "class Customer { Order Last; }",
-    }
-    analyses = {name: analyze_csharp(code) | {"kind": "csharp", "path": name} for name, code in files.items()}
-    plan = build_plan(analyses, {name: name for name in files})
-    assert [unit["id"] for unit in plan] == ["Order.cs", "Customer.cs"]
-
-
-def test_plan_waits_for_every_part_of_a_partial_class():
-    analyses = {"A1": analysis("A"), "A2": analysis("A"), "B": analysis("B", "A")}
-    assert upstream(build_plan(analyses, {name: name for name in analyses}), "B") == ["A1", "A2"]
-
-
-def test_csharp_analysis_finds_delegates():
-    assert analyze_csharp("delegate void Changed(int x);")["declares"] == ["Changed"]
-
-
-def test_tsql_analysis_reads_names_with_spaces():
-    result = analyze_tsql("CREATE OR ALTER PROC [dbo].[Get All] AS SELECT * FROM dbo.[Order Details]; EXECUTE Other")
-    assert result["declares"] == ["Get All"]
-    assert result["references"] == ["Order Details", "Other"]
-
-
-def make_project(root, sql=b"SELECT 1", **settings):
-    (root / "sql").mkdir()
-    if sql is not None:
-        (root / "sql/a.sql").write_bytes(sql)
-    defaults = {"name": "x", "root_namespace": "X", "csharp_dir": "src", "sql_dir": "sql"}
-    (root / "modernizer.json").write_text(json.dumps(defaults | settings))
-    return Project.load(root)
-
-
-def test_project_rejects_a_check_for_an_unknown_file(tmp_path):
-    with pytest.raises(ProjectError, match="typo.sql"):
-        make_project(tmp_path, sql_checks={"typo.sql": "check.sql"})
-
-
-def test_project_without_source_files_is_an_error(tmp_path):
-    with pytest.raises(ProjectError, match="No .cs files"):
-        make_project(tmp_path, sql=None)
-
-
-def test_project_reads_utf16_and_refuses_to_guess_other_encodings(tmp_path):
-    project = make_project(tmp_path, sql="SELECT 'ș'\r\nGO".encode("utf-16"))
-    assert project.read("sql/a.sql") == "SELECT 'ș'\nGO"
-    (tmp_path / "sql/a.sql").write_bytes("SELECT 'ş'".encode("cp1250"))
-    with pytest.raises(ProjectError, match="not UTF-8"):
-        project.read("sql/a.sql")
-
-
-def test_report_does_not_claim_success_for_a_failed_unit(tmp_path):
-    unit = {"id": "A.cs", "kind": "csharp", "target": "A.cs"}
-    result = {
-        "level": "behavior",
-        "attempts": 1,
-        "history": [],
-        "details": [],
-        "code": "class A;",
-        "notes": "Kept a quirk",
-    }
-    write_report("x", "live", [unit], {"A.cs": result | {"status": "passed"}}, tmp_path)
-    report = (tmp_path / "report.md").read_text()
-    assert "Same output as the legacy code" in report
-    assert "Model notes: Kept a quirk" in report
-    write_report("x", "live", [unit], {"A.cs": result | {"status": "escalated"}}, tmp_path)
-    assert "Same output as the legacy code" not in (tmp_path / "report.md").read_text()
-    assert not (tmp_path / "src/A.cs").exists(), "a file from an earlier run must not look current"
-
-
-def test_csharp_analysis_survives_a_very_long_concatenation():
-    concatenation = " + ".join(['"x"'] * 5000)
-    assert analyze_csharp(f"class A {{ string s = {concatenation}; }}")["declares"] == ["A"]
+    reflection, _ = await LiveGenerator(FakeModel(Reflection(lesson="Because")), "Orders").reflect(request)
+    assert reflection.lesson == "Because"
 
 
 @pytest.mark.parametrize(
-    ("targets", "message"),
+    ("model", "message"),
     [
-        ({"a.sql": "b.sql"}, "same target"),
-        ({"a.sql": "B.SQL"}, "same target"),  # one file on Windows
-        ({"a.sql": "../a.sql"}, "plain file name"),
-        ({"a.sql": ""}, "plain file name"),
+        (FakeModel(None), "not the requested JSON"),
+        (FakeModel(None, done_reason="length"), "cut off"),
+        (FakeModel(None, stop_reason="max_tokens"), "cut off"),
+        (FakeModel(Candidate(code="SELECT 1;"), 1000, input_tokens=990), "did not fit in the context of 1000 tokens"),
     ],
 )
-def test_project_rejects_unusable_targets(tmp_path, targets, message):
-    make_project(tmp_path)
-    (tmp_path / "sql/b.sql").write_text("SELECT 2")
-    settings = json.loads((tmp_path / "modernizer.json").read_text())
-    (tmp_path / "modernizer.json").write_text(json.dumps(settings | {"sql_targets": targets}))
-    with pytest.raises(ProjectError, match=message):
-        Project.load(tmp_path)
+async def test_an_unusable_answer_is_an_error_that_keeps_its_usage(model, message):
+    with pytest.raises(AnswerError, match=message) as raised:
+        await LiveGenerator(model, "Orders").migrate({"unit": {"kind": "sql"}})
+    assert raised.value.usage.output_tokens == 20
 
 
-@pytest.mark.parametrize(
-    ("built", "compared", "expected"),
-    [
-        (False, False, (False, "compiled", ["build"])),  # a compile error is not a behavior difference
-        (False, True, (False, "compiled", ["build"])),
-        (True, False, (False, "behavior", ["compare"])),
-        (True, None, (None, "compiled", ["compare"])),
-        (True, True, (True, "behavior", ["compare"])),
-    ],
-)
-async def test_the_verdict_names_the_evidence(built, compared, expected):
+async def test_a_prompt_that_ollama_refuses_as_too_long_is_an_unusable_answer():
+    class Refusing(FakeModel):
+        async def ainvoke(self, messages):
+            raise RuntimeError("request (3016 tokens) exceeds the available context size (1024 tokens)")
+
+    with pytest.raises(AnswerError, match="OLLAMA_CONTEXT_LENGTH") as raised:
+        await LiveGenerator(Refusing(None, 1024), "Orders").migrate({"unit": {"kind": "sql"}})
+    assert raised.value.usage.calls == 1
+
+
+@pytest.mark.parametrize("file", ["a.sql", "A.cs"])
+async def test_a_project_in_one_language_gets_a_plan(tmp_path, file):
     class Tools:
         async def call(self, server, tool, **arguments):
-            if tool == "build_csharp":
-                return {"ok": built, "details": ["build"]}
-            return {"ok": compared, "details": ["compare"]}
+            if tool == "analyze_tsql":
+                return analyze_tsql(**arguments)
+            return {"": {file: {"dependsOn": [], "risks": [], "api": []}}}
 
-    unit = {"id": "PricingCalculator.cs", "kind": "csharp", "target": "PricingCalculator.cs"}
-    assert await check(Project.load(SAMPLE), Tools(), unit, "class A;", []) == expected
+    (tmp_path / file).write_text("SELECT 1")
+    (tmp_path / "modernizer.json").write_text('{"name": "x", "root_namespace": "X"}')
+    knowledge = KnowledgeBase(None, tmp_path / "lessons")
+    graph = build_graph(Project.load(tmp_path), Tools(), None, knowledge, checkpointer=InMemorySaver())
+    paused = await graph.ainvoke({}, {"configurable": {"thread_id": "test"}})
+    assert [unit["id"] for unit in paused["__interrupt__"][0].value["plan"]] == [file]
+
+
+async def test_an_unusable_answer_is_a_failed_attempt_and_not_a_crash(tmp_path):
+    class Generator:
+        async def migrate(self, request):
+            raise AnswerError("not the requested JSON", Usage(calls=1, seconds=2, input_tokens=10, output_tokens=5))
+
+    (tmp_path / "a.sql").write_text("SELECT 1")
+    (tmp_path / "modernizer.json").write_text('{"name": "x", "root_namespace": "X"}')
+    graph = build_unit_graph(Project.load(tmp_path), None, Generator(), KnowledgeBase(None, tmp_path / "lessons"), 2)
+    unit = {"id": "a.sql", "kind": "sql", "sources": ["a.sql"], "paths": ["a.sql"], "target": "a.sql", "risks": []}
+    results = (await graph.ainvoke({"unit": unit, "dependencies": {}}))["results"]
+    result = results["a.sql"]
+    assert (result["status"], result["level"], result["attempts"]) == ("escalated", "answer", 2)
+    assert len(result["history"]) == 2
+    assert evidence(result) == "The model gave no usable answer"
+    summary = metrics(results)
+    assert (summary["model_calls"], summary["input_tokens"], summary["model_seconds"]) == (2, 20, 4.0)
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "lots"])
+def test_a_wrong_ollama_context_is_explained(monkeypatch, value):
+    pytest.importorskip("langchain_ollama")
+    monkeypatch.setenv("OLLAMA_CONTEXT_LENGTH", value)
+    with pytest.raises(ValueError, match="must be a positive number"):
+        create_model("ollama:any")
+
+
+def test_ollama_answers_have_a_length_limit(monkeypatch):
+    pytest.importorskip("langchain_ollama")
+    monkeypatch.setattr("langchain.chat_models.init_chat_model", lambda name, **settings: settings)
+    monkeypatch.setenv("OLLAMA_CONTEXT_LENGTH", "8000")
+    options = create_model("ollama:any")
+    assert (options["num_ctx"], options["num_predict"]) == (8000, 4000)
+
+
+@pytest.mark.parametrize("command", ["run", "upgrade"])
+def test_an_unreachable_ollama_is_reported_before_anything_runs(command, tmp_path, monkeypatch, capsys):
+    pytest.importorskip("langchain_ollama")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("OLLAMA_HOST", "http://127.0.0.1:9")
+    sample = ROOT / "samples" / ("legacy-orders" if command == "run" else "net6-warehouse")
+    monkeypatch.setattr("sys.argv", ["modernizer", command, str(sample), "--model", "ollama:any"])
+    with pytest.raises(SystemExit):
+        cli.main()
+    assert "Ollama cannot use 'any'" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ('"Server=db;Password=hunter2;Db=x"', '"Server=db;Password=<redacted>;Db=x"'),
+        ('"User=a;Pwd=hunter2"', '"User=a;Pwd=<redacted>"'),
+        ("password = Read();", "password = Read();"),
+        ('"WHERE Password = @password"', '"WHERE Password = @password"'),
+        ('"WHERE Password=\'" + value', '"WHERE Password=\'" + value'),
+    ],
+)
+def test_connection_string_passwords_are_redacted(source, expected):
+    assert redact(source) == expected

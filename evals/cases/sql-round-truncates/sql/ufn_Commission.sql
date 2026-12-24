@@ -1,0 +1,7 @@
+CREATE FUNCTION [dbo].[ufn_Commission] (@Amount DECIMAL(18,4))
+RETURNS DECIMAL(18,2)
+AS
+BEGIN
+    RETURN ROUND(@Amount * 0.05, 2, 1);
+END
+GO

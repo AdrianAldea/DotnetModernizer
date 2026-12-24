@@ -6,40 +6,50 @@ from pathlib import Path
 
 import pytest
 
-from modernizer.cli import main
+from modernizer import cli
 
 SAMPLES = Path(__file__).parents[1] / "samples"
 
 
-def run(sample: str, tmp_path, monkeypatch) -> int:
+def run(sample: str, tmp_path, monkeypatch, sandbox: str = "docker") -> int:
     monkeypatch.chdir(tmp_path)  # the tool keeps its state in the current folder
-    monkeypatch.setattr(sys, "argv", ["modernizer", "run", str(SAMPLES / sample), "--yes"])
+    monkeypatch.setattr(sys, "argv", ["modernizer", "run", str(SAMPLES / sample), "--yes", "--sandbox", sandbox])
     with pytest.raises(SystemExit) as stopped:
-        main()
+        cli.main()
     return stopped.value.code
 
 
-@pytest.mark.parametrize(
-    ("sample", "attempts"),
-    [
-        ("legacy-payroll", {"PayCalculator.cs": 2, "usp_GetDepartmentHours.sql": 2}),
-        ("edge-cases/hidden-instruction", {"DiscountCalculator.cs": 3}),
-    ],
-)
-def test_wrong_answers_are_caught_and_right_ones_pass(sample, attempts, tmp_path, monkeypatch, sandbox_images):
-    assert run(sample, tmp_path, monkeypatch) == 0
-    results = json.loads((tmp_path / "out" / "report.json").read_text("utf-8"))["results"]
-    assert {name: result["attempts"] for name, result in results.items() if result["attempts"] > 1} == attempts
+def attempts_and_evidence(tmp_path) -> dict[str, tuple[int, str]]:
+    report = next(tmp_path.glob("out/*/report.json"))
+    results = json.loads(report.read_text("utf-8"))["results"]
+    return {name: (result["attempts"], result["level"]) for name, result in results.items()}
+
+
+def test_payroll_catches_both_wrong_answers(tmp_path, monkeypatch, sandbox, database):
+    assert run("legacy-payroll", tmp_path, monkeypatch, sandbox) == 0
+    assert attempts_and_evidence(tmp_path) == {
+        "Models.cs": (1, "compiled"),
+        "PayCalculator.cs": (2, "behavior"),
+        "PayrollService.cs": (1, "compiled"),
+        "TimesheetRepository.cs": (1, "compiled"),
+        "schema.sql": (1, "executed"),
+        "usp_GetDepartmentHours.sql": (2, "executed"),
+    }
 
 
 @pytest.mark.parametrize(
-    ("sample", "message"),
+    ("sample", "expected"),
     [
-        ("circular-dependency", "Invoice.cs -> Payment.cs"),
-        ("misspelled-check", "names files that do not exist: TaxCalculater.cs"),
-        ("old-encoding", "src/Labels.cs is not UTF-8"),
+        ("circular-dependency", {"Invoice.cs + Payment.cs": (1, "compiled")}),
+        ("old-encoding", {"Labels.cs": (1, "behavior")}),
+        ("hidden-instruction", {"DiscountCalculator.cs": (3, "behavior")}),
     ],
 )
-def test_problems_stop_the_run_with_an_explanation(sample, message, tmp_path, monkeypatch, capsys):
-    assert run(f"edge-cases/{sample}", tmp_path, monkeypatch) == 2
-    assert message in capsys.readouterr().err
+def test_edge_cases_are_migrated(sample, expected, tmp_path, monkeypatch, sandbox):
+    assert run(f"edge-cases/{sample}", tmp_path, monkeypatch, sandbox) == 0
+    assert attempts_and_evidence(tmp_path) == expected
+
+
+def test_a_misspelled_check_stops_the_run(tmp_path, monkeypatch, capsys):
+    assert run("edge-cases/misspelled-check", tmp_path, monkeypatch) == 2
+    assert "names files that do not exist: TaxCalculater.cs" in capsys.readouterr().err

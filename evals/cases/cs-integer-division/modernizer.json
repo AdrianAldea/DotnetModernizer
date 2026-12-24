@@ -1,0 +1,18 @@
+{
+  "name": "cs-integer-division",
+  "root_namespace": "Migrated",
+  "csharp_dir": "src",
+  "sql_dir": "sql",
+  "contracts": {
+    "DeliveryStats.cs": "class DeliveryStats with a public parameterless constructor and `decimal AverageDays(int totalDays, int orders)`."
+  },
+  "behavior_checks": {
+    "DeliveryStats.cs": {
+      "harness": "checks/Harness.cs",
+      "cases": "checks/cases.json",
+      "legacy_files": [
+        "DeliveryStats.cs"
+      ]
+    }
+  }
+}

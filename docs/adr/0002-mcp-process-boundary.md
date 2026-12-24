@@ -2,7 +2,7 @@
 
 **Status:** accepted
 
-**Context.** Generated code must not share a process or secrets with the orchestrator. The C# analyzer should later be written in C# with Roslyn.
+**Context.** Generated code must not share a process or secrets with the orchestrator. The best C# analyzer is written in C#.
 
 **Decision.** Two stdio MCP servers, using the official Python SDK v2, which supports the 2026-07-28 specification. The graph calls them directly. The model does not choose tools, because the steps are fixed.
 

@@ -1,0 +1,7 @@
+namespace Migrated;
+
+public sealed class DeliveryStats
+{
+    // Integer division, as in the legacy code: 7 / 2 is 3.
+    public decimal AverageDays(int totalDays, int orders) => orders == 0 ? 0 : totalDays / orders;
+}
