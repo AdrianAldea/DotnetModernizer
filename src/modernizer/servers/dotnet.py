@@ -43,6 +43,14 @@ class SandboxError(ToolError):
     """
 
 
+def _kill(process: asyncio.subprocess.Process) -> None:
+    """Stop the process and its children. Windows has no process groups, so there only the process itself stops."""
+    if os.name == "nt":
+        process.kill()
+    else:
+        os.killpg(process.pid, signal.SIGKILL)
+
+
 async def execute(
     command: list[str], *, seconds: int, stdin: bytes = b"", output_limit: int = OUTPUT_LIMIT, **options
 ) -> tuple[int, str]:
@@ -81,7 +89,7 @@ async def execute(
         problem = f"Timed out after {seconds} seconds."
     finally:
         with suppress(ProcessLookupError):
-            os.killpg(process.pid, signal.SIGKILL)
+            _kill(process)
     return -1, problem
 
 
