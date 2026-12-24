@@ -78,6 +78,7 @@ flowchart LR
 - **Mono is not .NET Framework.** These differences are known: characters without a place in a code page become `?` instead of a similar letter, `Encoding.Default` is UTF-8, hash codes of texts differ, and `Math.Round` of a constant such as `2.5` rounds up. Registry, WMI and other parts of Windows are missing. Recorded output from Windows avoids all of this.
 - .NET Core 1.x, 2.0, 2.2 and 3.0 run on the next version that has an image. What changed between the two is not compared. The scan still reports it.
 - `project.json`, web site projects without a project file, and COM references are not converted.
+- Git for Windows can give new files Windows line endings when you apply `upgrade.patch`, because its setting `core.autocrlf` is usually on.
 - Programs run with the culture en-US. A narrow space (U+202F) before AM and PM counts as a normal space, because it comes from the language data of the system.
 - NuGet feeds that need a login do not work yet.
 - Tests on Microsoft.Testing.Platform, which TUnit and new xUnit projects can use, write no TRX file. They count as "not compared".

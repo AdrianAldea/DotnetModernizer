@@ -340,7 +340,9 @@ def test_encoding_and_line_endings_survive(tmp_path):
     patch = tmp_path / "upgrade.patch"
     patch.write_bytes(workspace.patch(changed).encode("utf-8", errors="surrogateescape"))
     subprocess.run(["git", "init", "--quiet", str(project)], check=True)
-    subprocess.run(["git", "-C", str(project), "apply", str(patch)], check=True)
+    # Git for Windows changes line endings by default. This test is about the patch, not about that setting.
+    command = ["git", "-c", "core.autocrlf=false", "-C", str(project), "apply", str(patch)]
+    subprocess.run(command, check=True)
     for name in changed:
         assert (project / name).read_bytes() == (copy / name).read_bytes()
 
