@@ -127,23 +127,46 @@ export interface UpgradeRun extends CommonRun {
 
 export type Run = MigrationRun | UpgradeRun;
 
+export interface Offer {
+  name: string;
+  kind: Run["kind"];
+  path: string;
+  /** Loaded in the page, not named on the command line */
+  removable: boolean;
+}
+
+export interface FolderList {
+  path: string;
+  /** null at the top folder that the server allows */
+  parent: string | null;
+  is_project: boolean;
+  folders: { name: string; path: string; is_project: boolean }[];
+}
+
+export interface EarlierRun extends Pick<Run, "id" | "kind" | "project" | "model" | "status" | "summary"> {
+  /** null for a rewrite */
+  target: number | null;
+  /** ISO 8601 */
+  started: string;
+}
+
 export interface Overview {
-  projects: { name: string; kind: Run["kind"] }[];
+  projects: Offer[];
   targets: number[];
   recommended: number;
   model: string;
   sandbox: string;
-  runs: Pick<Run, "id" | "kind" | "project" | "model" | "status" | "summary">[];
+  runs: EarlierRun[];
 }
 
-async function request<T>(path: string, body?: unknown): Promise<T> {
+async function request<T>(path: string, body?: unknown, method = body === undefined ? "GET" : "POST"): Promise<T> {
   let response: Response;
   try {
     response = await fetch(
       `/api/${path}`,
       body === undefined
-        ? undefined
-        : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) },
+        ? { method }
+        : { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) },
     );
   } catch {
     throw new Error("The server does not answer. Check that `modernizer serve` is still running.");
@@ -158,6 +181,9 @@ async function request<T>(path: string, body?: unknown): Promise<T> {
 export const api = {
   overview: () => request<Overview>("overview"),
   run: (id: string) => request<Run>(`runs/${id}`),
+  folders: (path: string) => request<FolderList>(`folders?path=${encodeURIComponent(path)}`),
+  load: (path: string) => request<{ name: string }>("projects", { path }),
+  remove: (name: string) => request<{ name: string }>(`projects/${encodeURIComponent(name)}`, undefined, "DELETE"),
   start: (project: string, target: number) => request<{ id: string }>("runs", { project, target }),
   decide: (id: string, approved: boolean) => request<{ id: string }>(`runs/${id}/decision`, { approved }),
   resume: (id: string) => request<{ id: string }>(`runs/${id}/continue`, {}),

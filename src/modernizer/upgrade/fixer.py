@@ -142,42 +142,47 @@ def guard(proposal: Proposal, read, known: set[str], test_files: set[str], broke
     """
     result = Applied()
     for edit in proposal.edits:
-        path = PurePosixPath(edit.file)
-        file = path.as_posix()
-
-        def reject(reason: str, file: str = file) -> None:
-            result.rejected.append(f"{file}: {reason}")
-
-        if path.is_absolute() or ".." in path.parts or path.suffix.lower() not in SOURCE_SUFFIXES:
-            reject("Only source files inside the solution may be edited")
-            continue
-        if file in test_files and file not in broken:
-            reject("This is a test. Tests may only be edited when they do not compile")
-            continue
+        file = PurePosixPath(edit.file).as_posix()
         exists = file in known or file in result.files
-        if not edit.old:
-            if exists:
-                reject("The file already exists, so `old` must not be empty")
-                continue
-            before, after = "", edit.new
-        elif not exists:
-            reject("There is no such file")
+        before = (result.files.get(file) or read(file)) if exists and _is_source(file) else ""
+        if reason := _why_not_edit(edit, file, exists, before, file in test_files and file not in broken):
+            result.rejected.append(f"{file}: {reason}")
             continue
-        else:
-            before = result.files.get(file) or read(file)
-            old, new = edit.old.replace("\r\n", "\n"), edit.new.replace("\r\n", "\n")
-            if (count := before.count(old)) != 1:
-                reject(f"`old` appears {count} times instead of once")
-                continue
-            after = before.replace(old, new)
-        for pattern, reason in _HIDES_PROBLEMS.items():
-            if len(re.findall(pattern, after)) > len(re.findall(pattern, before)):
-                reject(reason)
-        for pattern, reason in _SENSITIVE.items():
-            if len(re.findall(pattern, after)) > len(re.findall(pattern, before)):
-                entry = {"file": file, "text": f"The AI's change {reason}."}
-                result.review += [entry] if entry not in result.review else []
+        after = before.replace(_unix(edit.old), _unix(edit.new)) if edit.old else edit.new
+        result.rejected += [f"{file}: {reason}" for reason in _added(_HIDES_PROBLEMS, before, after)]
+        for reason in _added(_SENSITIVE, before, after):
+            entry = {"file": file, "text": f"The AI's change {reason}."}
+            result.review += [entry] if entry not in result.review else []
         result.files[file] = after
     if result.rejected:
         return Applied(rejected=result.rejected)
     return result
+
+
+def _is_source(file: str) -> bool:
+    path = PurePosixPath(file)
+    return not path.is_absolute() and ".." not in path.parts and path.suffix.lower() in SOURCE_SUFFIXES
+
+
+def _why_not_edit(edit: Edit, file: str, exists: bool, before: str, is_protected: bool) -> str:
+    if not _is_source(file):
+        return "Only source files inside the solution may be edited"
+    if is_protected:
+        return "This is a test. Tests may only be edited when they do not compile"
+    if not edit.old:
+        return "The file already exists, so `old` must not be empty" if exists else ""
+    if not exists:
+        return "There is no such file"
+    count = before.count(_unix(edit.old))
+    return "" if count == 1 else f"`old` appears {count} times instead of once"
+
+
+def _unix(text: str) -> str:
+    return text.replace("\r\n", "\n")
+
+
+def _added(patterns: dict[str, str], before: str, after: str) -> list[str]:
+    """The descriptions of all patterns that occur more often than before."""
+    return [
+        text for pattern, text in patterns.items() if len(re.findall(pattern, after)) > len(re.findall(pattern, before))
+    ]

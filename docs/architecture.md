@@ -7,12 +7,15 @@ Two workflows share the same tools, checkpoints, sandbox and web app. [Upgrade](
 | Part | Job |
 |---|---|
 | `runs.py` | Starts and continues runs, for the command line and the web app |
-| `upgrade/graph.py` | The upgrade workflow |
+| `upgrade/graph.py` | The upgrade workflow: its steps and their order |
+| `upgrade/assessment.py` | The first step: reads the solution and makes the plan |
+| `upgrade/scan.py` | Finds code that is known to behave differently, with the Roslyn analyzer |
 | `upgrade/rules.py` | Changes that need no judgement: project files, packages, Docker, pipelines |
 | `upgrade/legacy.py`, `upgrade/classic.py` | Plan for .NET Framework solutions, and conversion of old project files |
 | `upgrade/frameworks.py` | What the tool knows about versions, and which SDK runs them |
 | `upgrade/compare.py` | Decides what is wrong after an upgrade |
-| `upgrade/fixer.py` | Asks the model for fixes and checks them before they are used |
+| `upgrade/repair.py` | Collects what the model gets to see, and checks its package changes |
+| `upgrade/fixer.py` | The recorded and the live model for fixes, and the check of every edit |
 | `upgrade/workspace.py` | Private copy of the solution, patch, encodings and line endings |
 | `graph.py`, `planner.py`, `project.py` | The rewrite workflow, its order and its input |
 | `characterization.py` | Writes the harness of a behavior check from a list of inputs |
@@ -23,6 +26,8 @@ Two workflows share the same tools, checkpoints, sandbox and web app. [Upgrade](
 | `servers/sandbox.py`, `servers/solution.py` | MCP server that builds and runs code |
 | `servers/dotnet.py` | Container isolation, used by both servers |
 | `web.py`, `web/` | FastAPI backend and React frontend |
+| `live.py` | The runs that the web app has started, and how it shows them |
+| `catalog.py` | The projects that the web app offers, and the folders it may show |
 | `evals.py`, `evals/` | Benchmark for rewrites |
 
 ## Upgrade workflow
@@ -174,7 +179,7 @@ Generated code is treated as hostile. `tests/test_sandbox.py` attacks each of th
 | Hostile SQL | A temporary role without admin rights, in a temporary database |
 | Prompt injection in legacy code | Source is passed as data, and every result must still pass verification |
 
-The web app listens on localhost only, checks the `Host` header, and offers only the projects named on the command line. A web page cannot choose the model, the sandbox or a folder.
+The web app listens on localhost only, checks the `Host` header, and refuses requests from other web sites. The page can load projects, but only from folders below one root, which is the home folder or `--root` ([ADR 15](adr/0015-load-projects-in-the-web-app.md)). It cannot choose the model or the sandbox.
 
 What remains:
 
@@ -182,7 +187,7 @@ What remains:
 - Restoring packages runs MSBuild on the solution's own project files, with network. Do not upgrade solutions that you do not trust.
 - The two MCP servers are trusted and can control Docker.
 - Generated SQL can connect to other databases on the same server, so keep that server disposable.
-- The web app has no login. Do not expose it to a network.
+- The web app has no login. Do not expose it to a network. On a computer with several users, choose a small `--root`.
 - `--sandbox local` has none of the container protections.
 
 ## Limits of rewrites

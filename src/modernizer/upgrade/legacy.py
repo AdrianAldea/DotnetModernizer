@@ -45,10 +45,6 @@ class Plan:
         self.manual.append({"file": file, "text": text})
 
 
-def _suffix(path: str) -> str:
-    return PurePosixPath(path).suffix.lower()
-
-
 def _elements(text: str) -> list[str]:
     return re.findall(r"<TargetFrameworks?\b[^>]*>([^<]*)</TargetFrameworks?>", text)
 
@@ -77,7 +73,7 @@ def is_legacy(path: str, texts: dict[str, str]) -> bool:
 
 
 def legacy_projects(texts: dict[str, str]) -> list[str]:
-    return [path for path in texts if _suffix(path) in rules.PROJECT_SUFFIXES and is_legacy(path, texts)]
+    return [path for path in texts if rules.is_project(path) and is_legacy(path, texts)]
 
 
 async def plan(
@@ -161,7 +157,7 @@ def _reason_to_leave(path: str, text: str) -> str:
     if classic.is_prehistoric(text):
         return "Its format is older than Visual Studio 2005. Open it once in Visual Studio 2010, which converts it."
     if classic.is_classic(text):
-        if _suffix(path) != ".csproj":
+        if not path.lower().endswith(".csproj"):
             return "Only C# project files are converted."
         return classic.left_behind(text)
     if "Microsoft.NET.Sdk.Web" in text:
@@ -171,11 +167,7 @@ def _reason_to_leave(path: str, text: str) -> str:
 
 def references_of(texts: dict[str, str]) -> dict[str, list[str]]:
     """The projects that each project refers to directly."""
-    return {
-        path: classic.referenced_projects(path, text)
-        for path, text in texts.items()
-        if _suffix(path) in rules.PROJECT_SUFFIXES
-    }
+    return {path: classic.referenced_projects(path, text) for path, text in texts.items() if rules.is_project(path)}
 
 
 def reachable(start: Iterable[str], references: dict[str, list[str]]) -> set[str]:

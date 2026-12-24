@@ -17,13 +17,17 @@ from modernizer.servers.solution import (
     parse_diagnostics,
     parse_response,
     parse_trx,
+    unreachable_source,
 )
 from modernizer.upgrade import compare, frameworks, nuget, rules
+from modernizer.upgrade.assessment import Config, find_targets
 from modernizer.upgrade.compare import expectations, find_problems, is_better
 from modernizer.upgrade.fixer import Edit, PackageChange, Proposal, create_fixer, guard
-from modernizer.upgrade.graph import Config, _compiled_together, _why_not_add, find_targets, frameworks_to_run
+from modernizer.upgrade.graph import frameworks_to_run
+from modernizer.upgrade.repair import change_packages, why_not_add
 from modernizer.upgrade.report import group_findings
-from modernizer.upgrade.workspace import Workspace
+from modernizer.upgrade.scan import compiled_together
+from modernizer.upgrade.workspace import Snapshot, Workspace
 
 ROOT = Path(__file__).parents[1]
 
@@ -406,6 +410,16 @@ CSC : warning CS8034: Unable to load Analyzer [/work/src/src/A.csproj]
     ]
 
 
+def test_a_package_source_that_does_not_answer_is_not_a_problem_of_the_code():
+    output = (
+        "/work/src/A.csproj : error NU1301: Unable to load the service index for source https://nuget.example. "
+        "[/work/src/All.sln]\n/work/src/A.csproj : error NU1102: Unable to find package B\n"
+    )
+    diagnostics = parse_diagnostics(output)
+    assert "https://nuget.example" in unreachable_source(diagnostics)
+    assert unreachable_source(diagnostics[1:]) == "", "a missing package can be fixed with another version"
+
+
 TRX = """<?xml version="1.0" encoding="utf-8"?>
 <TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
   <Results>
@@ -628,7 +642,7 @@ def test_a_new_package_needs_a_reserved_name_and_a_project():
     known = {"A/A.csproj", "A/A.cs"}
 
     def reason(name: str, project: str) -> str:
-        return _why_not_add(PackageChange(id=name, version="1.0", project=project), known)
+        return why_not_add(PackageChange(id=name, version="1.0", project=project), known)
 
     assert reason("System.Drawing.Common", "A/A.csproj") == ""
     assert "Only packages from Microsoft" in reason("SystemDrawing", "A/A.csproj")
@@ -643,7 +657,7 @@ def test_files_are_grouped_by_project():
         "Core/Nested/Nested.csproj": "",
     }
     code = ["App/P.cs", "Core/Models/M.cs", "Core/Nested/N.cs", "Loose.cs"]
-    assert _compiled_together(projects, code) == [
+    assert compiled_together(projects, code) == [
         {"files": ["Loose.cs"], "context": []},
         {"files": ["App/P.cs"], "context": ["Core/Models/M.cs"]},
         {"files": ["Core/Models/M.cs"], "context": []},
@@ -725,3 +739,46 @@ async def test_live_proposals_use_the_anthropic_client(anthropic_api):
     unusable, usage = await fixer.propose({"attempt": 2})
     assert unusable.edits == [] and "not the requested JSON" in unusable.explanation
     assert usage.input_tokens == 100
+
+
+# --- Changes that are not written to disk yet
+
+
+def test_a_snapshot_shows_changed_new_and_deleted_files(tmp_path):
+    (tmp_path / "code").mkdir()
+    for name in ("a.cs", "b.cs", "c.csproj"):
+        (tmp_path / "code" / name).write_text(f"old {name}")
+    workspace = Workspace.create(tmp_path / "code", tmp_path / "work")
+    snapshot = Snapshot(workspace, {"a.cs": "new", "b.cs": None, "d.cs": "added"})
+    assert snapshot.paths == {"a.cs", "c.csproj", "d.cs"}
+    assert snapshot.texts(lambda path: path.endswith(".cs")) == {"a.cs": "new", "d.cs": "added"}
+    assert snapshot.read("c.csproj") == "old c.csproj"
+    assert workspace.read("a.cs") == "old a.cs"
+
+
+async def test_package_changes_are_checked_one_by_one(tmp_path):
+    (tmp_path / "code").mkdir()
+    (tmp_path / "code/A.csproj").write_text(
+        '<Project>\n  <ItemGroup><PackageReference Include="Used" Version="1.0.0" /></ItemGroup>\n</Project>\n'
+    )
+    snapshot = Snapshot(Workspace.create(tmp_path / "code", tmp_path / "work"))
+
+    async def lookup(name: str) -> list[str] | None:
+        return {"Used": ["1.0.0", "2.0.0"], "System.New": ["3.0.0"]}.get(name)
+
+    async def change(name: str, version: str) -> tuple[dict[str, str], list[str]]:
+        change = PackageChange(id=name, version=version, project="A.csproj")
+        proposal = Proposal(explanation="", read=[], edits=[], packages=[change])
+        return await change_packages(proposal, snapshot, lookup)
+
+    files, rejected = await change("used", "2.0.0")
+    assert rejected == [] and 'Include="Used" Version="2.0.0"' in files["A.csproj"]
+    files, rejected = await change("System.New", "3.0.0")
+    assert rejected == [] and 'Include="System.New" Version="3.0.0"' in files["A.csproj"]
+    for name, version, reason in (
+        ("Used", "9.0.0", "does not exist"),
+        ("Used", '1.0.0" /><Exec Command="x', "Not a valid package"),
+        ("Unknown", "1.0.0", "Only packages from Microsoft"),
+    ):
+        files, rejected = await change(name, version)
+        assert files == {} and reason in rejected[0]

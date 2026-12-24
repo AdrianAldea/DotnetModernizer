@@ -15,6 +15,7 @@ from pathlib import PurePosixPath
 from xml.sax.saxutils import quoteattr
 
 from .names import read_names
+from .rules import is_project
 
 _OLD_PROJECT = re.compile(r"<Project\b(?![^>]*\bSdk\s*=)[^>]*>")
 # File systems and package names ignore the difference between System.XML and System.Xml, but Linux does not.
@@ -44,9 +45,9 @@ _KEPT = (
     "OutputType", "RootNamespace", "AssemblyName", "StartupObject", "ApplicationIcon", "ApplicationManifest",
     "AllowUnsafeBlocks", "CheckForOverflowUnderflow", "LangVersion", "Nullable", "NoWarn", "WarningsAsErrors",
     "TreatWarningsAsErrors", "SignAssembly", "AssemblyOriginatorKeyFile", "DelaySign",
-    "NeutralLanguage", "RunPostBuildEvent",
+    "NeutralLanguage",
 )  # fmt: skip
-_DEFAULTS = {"OutputType": "library", "TreatWarningsAsErrors": "false", "NoWarn": "", "RunPostBuildEvent": "always"}
+_DEFAULTS = {"OutputType": "library", "TreatWarningsAsErrors": "false", "NoWarn": ""}
 _SWITCHES = {"AllowUnsafeBlocks", "CheckForOverflowUnderflow", "SignAssembly", "DelaySign"}
 _KNOWN_CONSTANTS = {"DEBUG", "TRACE", ""}
 # The SDK references these for every .NET Framework project.
@@ -260,9 +261,7 @@ def _sources(root, folder: str, inside: list[str], paths: set[str], result: Conv
     # The SDK compiles every .cs file below the project, also those that were left out on purpose.
     wanted = {source.lower() for source in listed}
     extra = [item for key, item in sorted(on_disk.items()) if key not in wanted]
-    nested = {
-        posixpath.dirname(item) for item in inside if item.lower().endswith((".csproj", ".vbproj", ".fsproj"))
-    } - {""}
+    nested = {posixpath.dirname(item) for item in inside if is_project(item)} - {""}
     for project_folder in sorted(nested):
         if any(item.startswith(f"{project_folder}/") for item in extra):
             result.items.append(Item("Compile", {"Remove": f"{_windows(project_folder)}\\**"}))
@@ -376,71 +375,88 @@ _CONFIGURATION = re.compile(r"'\$\(Configuration\)(?:\|\$\(Platform\))?'\s*==\s*
 
 
 def _properties(root, path: str, read, result: Converted) -> None:
+    common, per_configuration, constants = _read_properties(root, result)
+    _merge_equal(common, per_configuration)
+    for name, values in per_configuration.items():
+        if own := [item for item in constants.get(name, []) if item not in constants.get("", [])]:
+            values["DefineConstants"] = f"$(DefineConstants);{';'.join(dict.fromkeys(own))}"
+    if constants.get(""):
+        common["DefineConstants"] = f"$(DefineConstants);{';'.join(dict.fromkeys(constants['']))}"
+    for values in (common, *per_configuration.values()):
+        if values.get("NoWarn"):  # the SDK has a list of its own
+            values["NoWarn"] = f"$(NoWarn);{values['NoWarn']}"
+    common |= _assembly_info([read(source) for source in result.sources if source.endswith("Info.cs")])
+
     stem = PurePosixPath(path).stem
-    common, per_configuration = {}, {}
-    constants = {}
+    first = [(key, value) for key, value in common.items() if _is_needed(key, value, stem)]
+    result.properties = [*sorted(first, key=lambda item: item[0] != "OutputType"), *result.properties]
+    for name, values in per_configuration.items():
+        if own := [(key, value) for key, value in values.items() if _is_needed(key, value, stem)]:
+            result.conditional.append((f"'$(Configuration)' == '{name}'", own))
+
+
+def _read_properties(root, result: Converted) -> tuple[dict, dict[str, dict], dict[str, list[str]]]:
+    """Return the properties for all configurations, those of each one, and the constants by configuration."""
+    common, per_configuration, constants = {}, {}, {}
     for group in root.findall("PropertyGroup"):
-        match = _CONFIGURATION.search(group.get("Condition", ""))
-        if group.get("Condition") and not match:
-            result.notes.append(f"Properties with the condition {group.get('Condition').strip()} were not converted.")
+        condition = group.get("Condition", "")
+        match = _CONFIGURATION.search(condition)
+        if condition and not match:
+            result.notes.append(f"Properties with the condition {condition.strip()} were not converted.")
             continue
         if match and (match[2] or "AnyCPU").replace(" ", "") not in ("AnyCPU", "x86", "x64"):
             continue
+        name = match[1] if match else ""
         values = {element.tag: (element.text or "").strip() for element in group}
-        target = per_configuration.setdefault(match[1], {}) if match else common
+        target = per_configuration.setdefault(name, {}) if match else common
         target |= {key: value for key, value in values.items() if key in _KEPT}
         if values.get("DocumentationFile"):  # its folder contains the configuration, which the SDK knows better
             common["GenerateDocumentationFile"] = "true"
         own = [item.strip() for item in re.split(r"[;, ]", values.get("DefineConstants", ""))]
-        constants.setdefault(match[1] if match else "", []).extend(
+        constants.setdefault(name, []).extend(
             item for item in own if item not in _KNOWN_CONSTANTS and not item.startswith("$(")
         )
         if values.get("PlatformTarget", "").lower() in ("x86", "x64"):
-            note = (
-                f"It was built for {values['PlatformTarget']} only. Set PlatformTarget again if it loads native code."
-            )
+            platform = values["PlatformTarget"]
+            note = f"It was built for {platform} only. Set PlatformTarget again if it loads native code."
             result.notes += [note] if note not in result.notes else []
         for event in ("PreBuildEvent", "PostBuildEvent"):
             if values.get(event):
-                _build_event(event, values[event], common.get("RunPostBuildEvent", ""), result)
+                _build_event(event, values[event], result)
+    when = (root.findtext("PropertyGroup/RunPostBuildEvent") or "").strip()
+    if when in ("Always", "OnOutputUpdated") and root.findtext("PropertyGroup/PostBuildEvent"):
+        result.notes.append(f"Its PostBuildEvent had the setting {when}. Now it runs after every successful build.")
+    return common, per_configuration, constants
 
-    for key in _KEPT:  # what all configurations agree on is a common property
+
+def _merge_equal(common: dict, per_configuration: dict[str, dict]) -> None:
+    """What all configurations agree on is a common property."""
+    for key in _KEPT:
         found = [values.get(key) for values in per_configuration.values()]
         if found and found[0] and all(value == found[0] for value in found):
             common.setdefault(key, found[0])
             for values in per_configuration.values():
                 values.pop(key)
-    for name, values in per_configuration.items():
-        if shared := [item for item in constants.get(name, []) if item not in constants.get("", [])]:
-            values["DefineConstants"] = f"$(DefineConstants);{';'.join(dict.fromkeys(shared))}"
-    if constants.get(""):
-        common["DefineConstants"] = f"$(DefineConstants);{';'.join(dict.fromkeys(constants['']))}"
-
-    for values in (common, *per_configuration.values()):
-        if values.get("NoWarn"):  # the SDK has a list of its own
-            values["NoWarn"] = f"$(NoWarn);{values['NoWarn']}"
-
-    def is_needed(key: str, value: str) -> bool:
-        if key in ("RootNamespace", "AssemblyName"):
-            return value not in ("", stem)
-        if key in _SWITCHES:
-            return value.lower() == "true"
-        return bool(value) and value.lower() != _DEFAULTS.get(key)
-
-    texts = [read(source) for source in result.sources if PurePosixPath(source).name.endswith("Info.cs")]
-    # Attributes in AssemblyInfo.cs would collide with the ones that the SDK creates.
-    if any(re.search(r"\[assembly:\s*(System\.Reflection\.)?Assembly\w+\(", text) for text in texts):
-        common["GenerateAssemblyInfo"] = "false"
-        if any(re.search(r"Assembly(File)?Version\w*\(\"[\d.]*\*", text) for text in texts):
-            common["Deterministic"] = "false"
-    first = [(key, value) for key, value in common.items() if is_needed(key, value) and key != "RunPostBuildEvent"]
-    result.properties = [*sorted(first, key=lambda item: item[0] != "OutputType"), *result.properties]
-    for name, values in per_configuration.items():
-        if own := [(key, value) for key, value in values.items() if is_needed(key, value)]:
-            result.conditional.append((f"'$(Configuration)' == '{name}'", own))
 
 
-def _build_event(event: str, command: str, when: str, result: Converted) -> None:
+def _assembly_info(texts: list[str]) -> dict[str, str]:
+    """Attributes in AssemblyInfo.cs would collide with the ones that the SDK creates."""
+    if not any(re.search(r"\[assembly:\s*(System\.Reflection\.)?Assembly\w+\(", text) for text in texts):
+        return {}
+    has_wildcard = any(re.search(r"Assembly(File)?Version\w*\(\"[\d.]*\*", text) for text in texts)
+    return {"GenerateAssemblyInfo": "false"} | ({"Deterministic": "false"} if has_wildcard else {})
+
+
+def _is_needed(key: str, value: str, stem: str) -> bool:
+    """Is this different from what the SDK does anyway? `stem` is the name of the project file."""
+    if key in ("RootNamespace", "AssemblyName"):
+        return value not in ("", stem)
+    if key in _SWITCHES:
+        return value.lower() == "true"
+    return bool(value) and value.lower() != _DEFAULTS.get(key)
+
+
+def _build_event(event: str, command: str, result: Converted) -> None:
     place = 'BeforeTargets="PreBuildEvent"' if event == "PreBuildEvent" else 'AfterTargets="PostBuildEvent"'
     # These commands are written for the Windows command line and usually copy files.
     command = quoteattr(command).replace("&#10;", "&#xD;&#xA;")
