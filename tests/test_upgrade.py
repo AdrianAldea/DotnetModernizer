@@ -551,7 +551,8 @@ async def test_without_a_package_source_the_model_is_not_asked(tmp_path, sdks):
         },
     )
     fixer = Scripted()
-    with pytest.raises(ToolError, match="could not be downloaded"):
+    # The MCP connection wraps every error in groups.
+    with pytest.RaisesGroup(pytest.RaisesExc(ToolError, match="could not be downloaded"), flatten_subgroups=True):
         await run_graph(tmp_path, project, fixer=fixer)
 
 
