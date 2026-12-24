@@ -203,8 +203,9 @@ def _parser() -> argparse.ArgumentParser:
     resume = commands.add_parser("resume", help="Continue a paused or interrupted run")
     resume.add_argument("run_id")
     resume.add_argument("--yes", action="store_true")
-    serve = commands.add_parser("serve", parents=[shared], help="Open the web app for one or more projects")
-    serve.add_argument("projects", type=Path, nargs="+")
+    serve = commands.add_parser("serve", parents=[shared], help="Open the web app")
+    serve.add_argument("projects", type=Path, nargs="*", help="Projects to offer. More can be loaded in the page")
+    serve.add_argument("--root", type=Path, default=Path.home(), help="The page can only load folders below this one")
     serve.add_argument("--port", type=int, default=8000)
     serve.add_argument("--out", type=Path, default=Path("out"), help="Parent folder for results")
     measure = commands.add_parser("eval", parents=[shared], help="Measure a model on cases with known traps")
@@ -248,7 +249,7 @@ def main() -> None:
             parser.error("the web app needs an extra: uv sync --extra web")
         options = {"model": arguments.model, "sandbox": arguments.sandbox, "max_attempts": arguments.max_attempts}
         try:
-            serve(store, arguments.projects, arguments.out, options, arguments.port)
+            serve(store, arguments.projects, arguments.root, arguments.out, options, arguments.port)
         except (ValueError, FileNotFoundError) as error:
             parser.error(str(error))
         return

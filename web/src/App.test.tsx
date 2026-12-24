@@ -53,8 +53,8 @@ beforeEach(() => {
   calls.length = 0;
   window.location.hash = "abc";
   vi.stubGlobal("fetch", async (path: string, options?: RequestInit) => {
-    if (options) calls.push([path, JSON.parse(options.body as string)]);
-    return new Response(JSON.stringify(options ? { id: "abc" } : server));
+    if (options?.body) calls.push([path, JSON.parse(options.body as string)]);
+    return new Response(JSON.stringify(options?.body ? { id: "abc" } : server));
   });
 });
 afterEach(cleanup);
@@ -191,4 +191,44 @@ test("attempts show whether they were kept, undone or rejected", async () => {
   expect(screen.getByText("Kept, with 1 problem left.")).toBeTruthy();
   expect(screen.getByText("The old version ran on Mono.")).toBeTruthy();
   expect(screen.getByText("It builds, but it behaves differently.").closest(".result-bad")).toBeTruthy();
+});
+
+test("a folder is picked, loaded and removed again", async () => {
+  window.location.hash = "";
+  const shop = { name: "Shop", kind: "upgrade", path: "/code/Shop", removable: true };
+  let projects: (typeof shop)[] = [];
+  const requests: string[] = [];
+  vi.stubGlobal("fetch", async (path: string, options: RequestInit) => {
+    requests.push(`${options.method} ${path} ${options.body ?? ""}`.trim());
+    if (options.method === "POST") projects = [shop];
+    if (options.method === "DELETE") projects = [];
+    if (path.startsWith("/api/folders")) {
+      const folders = [{ name: "Shop", path: "/code/Shop", is_project: true }];
+      return new Response(JSON.stringify({ path: "/code", parent: null, is_project: false, folders }));
+    }
+    const overview = { projects, targets: [10], recommended: 10, model: "replay", sandbox: "docker", runs: [] };
+    return new Response(JSON.stringify(path === "/api/overview" ? overview : { name: "Shop" }));
+  });
+  render(<App />);
+  await userEvent.click(await screen.findByRole("button", { name: "Browse folders" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Load Shop" }));
+  expect(await screen.findByRole("button", { name: "Plan upgrade" })).toBeTruthy();
+  expect(requests).toContain('POST /api/projects {"path":"/code/Shop"}');
+  await userEvent.click(screen.getByRole("button", { name: "Remove Shop from the list" }));
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Plan upgrade" })).toBeNull());
+  expect(requests).toContain("DELETE /api/projects/Shop");
+});
+
+test("a folder that cannot be loaded says why and keeps the path", async () => {
+  window.location.hash = "";
+  vi.stubGlobal("fetch", async (path: string) => {
+    if (path === "/api/projects") return new Response(JSON.stringify({ detail: "No solution." }), { status: 422 });
+    const overview = { projects: [], targets: [10], recommended: 10, model: "replay", sandbox: "docker", runs: [] };
+    return new Response(JSON.stringify(overview));
+  });
+  render(<App />);
+  const input = await screen.findByLabelText<HTMLInputElement>(/Folder of the solution/);
+  await userEvent.type(input, "/code/empty{Enter}");
+  expect((await screen.findByRole("alert")).textContent).toBe("No solution.");
+  expect(input.value).toBe("/code/empty");
 });

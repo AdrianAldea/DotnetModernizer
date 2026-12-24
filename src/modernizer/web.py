@@ -1,7 +1,7 @@
 """The web app: a small API over `runs.py`, plus the built React frontend.
 
-It is a local tool. It listens on localhost only, offers only the folders named on the command line, and
-takes the model and sandbox from there too, so a web page cannot choose what is read or executed.
+It is a local tool. It listens on localhost only, and the page can only load folders below the root from
+the command line. The model and the sandbox come from there too, so the page cannot choose them.
 """
 
 import asyncio
@@ -10,14 +10,15 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import uvicorn
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import HTMLResponse
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from .catalog import Catalog, Offer
 from .policy import redact
-from .project import CONFIG, Project
+from .project import Project
 from .report import evidence
 from .runs import REPOSITORY, RunStore, Settings, advance, read
 from .tools import Toolbox
@@ -32,20 +33,12 @@ class NewRun(BaseModel):
     target: int = RECOMMENDED  # only for upgrades
 
 
+class NewProject(BaseModel):
+    path: str
+
+
 class Decision(BaseModel):
     approved: bool
-
-
-@dataclass(frozen=True)
-class Offer:
-    """A folder that this server may work on. A modernizer.json marks a file-by-file migration."""
-
-    name: str
-    root: Path
-
-    @property
-    def kind(self) -> str:
-        return "migration" if (self.root / CONFIG).exists() else "upgrade"
 
 
 @dataclass
@@ -125,13 +118,7 @@ def _upgrade(store: RunStore, run_id: str, settings: Settings, run: dict, activi
     }
 
 
-def create_app(store: RunStore, projects: list[Path], out: Path, options: dict, toolbox=Toolbox) -> FastAPI:
-    known = {}
-    for root in (project.resolve() for project in projects):
-        if not root.is_dir():
-            raise ValueError(f"{root} is not a folder")
-        name = Project.load(root).name if (root / CONFIG).exists() else root.name
-        known[name] = Offer(name, root)
+def create_app(store: RunStore, catalog: Catalog, out: Path, options: dict, toolbox=Toolbox) -> FastAPI:
     activities: dict[str, Activity] = {}
 
     @asynccontextmanager
@@ -146,6 +133,13 @@ def create_app(store: RunStore, projects: list[Path], out: Path, options: dict, 
     app = FastAPI(title="dotnet-modernizer", lifespan=lifespan)
     # Without this check, a hostile web page could reach the API through DNS rebinding.
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
+
+    @app.middleware("http")
+    async def refuse_other_sites(request: Request, call_next):
+        """Any web page can send requests to localhost, even if it cannot read the answers."""
+        if request.headers.get("sec-fetch-site", "none") not in ("same-origin", "none"):
+            return JSONResponse({"detail": "Requests from other sites are refused."}, 403)
+        return await call_next(request)
 
     def start(run_id: str, approve: bool | None = None) -> None:
         if any(activity.is_running for activity in activities.values()):
@@ -173,9 +167,8 @@ def create_app(store: RunStore, projects: list[Path], out: Path, options: dict, 
         """Runs of projects that this server does not offer stay hidden."""
         with suppress(KeyError):
             settings = store.load(run_id)
-            for offer in known.values():
-                if offer.root == settings.project:
-                    return offer, settings
+            if offer := catalog.at(settings.project):
+                return offer, settings
         raise HTTPException(404, "Unknown run")
 
     async def describe(run_id: str) -> dict:
@@ -199,14 +192,17 @@ def create_app(store: RunStore, projects: list[Path], out: Path, options: dict, 
     async def overview() -> dict:
         runs = []
         for run_id in store.list():
-            with suppress(HTTPException):
+            with suppress(HTTPException, ValueError, OSError):  # one broken project must not hide the others
                 run = await describe(run_id)
                 keys = ("id", "kind", "project", "model", "status", "summary")
                 runs.append({key: run[key] for key in keys})
             if len(runs) == 20:
                 break
         return {
-            "projects": [{"name": offer.name, "kind": offer.kind} for offer in known.values()],
+            "projects": [
+                {"name": offer.name, "kind": offer.kind, "path": str(offer.root), "removable": offer.is_loaded}
+                for offer in catalog.offers
+            ],
             "targets": sorted((version for version in SUPPORT_ENDS if version >= OLDEST_TARGET), reverse=True),
             "recommended": RECOMMENDED,
             "model": options["model"],
@@ -214,13 +210,40 @@ def create_app(store: RunStore, projects: list[Path], out: Path, options: dict, 
             "runs": runs,
         }
 
+    # These three are not async, so FastAPI runs them in a thread and a slow disk does not block the server.
+    @app.get("/api/folders")
+    def folders(path: str = "") -> dict:
+        try:
+            return catalog.browse(path)
+        except (ValueError, OSError) as error:
+            raise HTTPException(422, str(error)) from None
+
+    @app.post("/api/projects", status_code=201)
+    def load(new: NewProject) -> dict:
+        try:
+            return {"name": catalog.load(new.path).name}
+        except (ValueError, OSError) as error:
+            raise HTTPException(422, str(error)) from None
+
+    @app.delete("/api/projects/{name:path}")
+    def remove(name: str) -> dict:
+        offer = catalog.get(name)
+        if offer is None or not offer.is_loaded:
+            raise HTTPException(404, "Unknown project")
+        for run_id, activity in activities.items():
+            if activity.is_running and store.load(run_id).project == offer.root:
+                raise HTTPException(409, "A run of this project is active. Wait until it stops.")
+        catalog.remove(name)
+        return {"name": name}
+
     @app.post("/api/runs", status_code=201)
     async def create(new: NewRun) -> dict:
-        if new.project not in known:
+        offer = catalog.get(new.project)
+        if offer is None:
             raise HTTPException(404, "Unknown project")
         if any(activity.is_running for activity in activities.values()):
             raise HTTPException(409, "Another run is active. Wait until it stops.")
-        offer, chosen = known[new.project], dict(options)
+        chosen = dict(options)
         if offer.kind == "upgrade":
             try:
                 chosen |= {"kind": "upgrade", "target": parse_target(str(new.target))}
@@ -260,7 +283,10 @@ def create_app(store: RunStore, projects: list[Path], out: Path, options: dict, 
     return app
 
 
-def serve(store: RunStore, projects: list[Path], out: Path, options: dict, port: int) -> None:
-    app = create_app(store, projects, out, options)
+def serve(store: RunStore, projects: list[Path], root: Path, out: Path, options: dict, port: int) -> None:
+    catalog = Catalog(projects, root, store.home / "web" / "projects.json")
+    for reason in catalog.skipped:
+        print(f"Skipped a project that was loaded earlier. {reason}")
+    app = create_app(store, catalog, out, options)
     print(f"Open http://localhost:{port}")
     uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")

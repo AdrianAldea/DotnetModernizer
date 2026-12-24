@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { Overview, RunStatus } from "./api";
+import { LoadProject } from "./LoadProject";
 
 export const RUN_STATUS: Record<RunStatus, string> = {
   running: "Running",
@@ -13,9 +14,11 @@ export const RUN_STATUS: Record<RunStatus, string> = {
 interface Props {
   overview: Overview;
   onStart: (project: string, target: number) => void;
+  onLoaded: () => void;
+  onRemove: (project: string) => void;
 }
 
-export function StartView({ overview, onStart }: Props) {
+export function StartView({ overview, onStart, onLoaded, onRemove }: Props) {
   const [target, setTarget] = useState(overview.recommended);
   return (
     <main className="start">
@@ -24,9 +27,17 @@ export function StartView({ overview, onStart }: Props) {
         You get a plan first. Your code does not run until you approve it, and your original files are never changed.
       </p>
       <ul className="projects">
-        {overview.projects.map(({ name, kind }) => (
+        {overview.projects.map(({ name, kind, path, removable }) => (
           <li key={name}>
-            <span className="file">{name}</span>
+            <span className="project">
+              <span className="file">{name}</span>
+              <span className="file quiet">{path}</span>
+              {removable && (
+                <button className="link" aria-label={`Remove ${name} from the list`} onClick={() => onRemove(name)}>
+                  Remove from list
+                </button>
+              )}
+            </span>
             {kind === "upgrade" ? (
               <span className="choice">
                 <label>
@@ -52,6 +63,7 @@ export function StartView({ overview, onStart }: Props) {
           </li>
         ))}
       </ul>
+      <LoadProject onLoaded={onLoaded} />
       {overview.model === "replay" && (
         <p className="notice">
           No AI model is connected. The sample projects use recorded answers. For other solutions, problems are

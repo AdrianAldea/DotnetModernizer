@@ -23,6 +23,7 @@ Two workflows share the same tools, checkpoints, sandbox and web app. [Upgrade](
 | `servers/sandbox.py`, `servers/solution.py` | MCP server that builds and runs code |
 | `servers/dotnet.py` | Container isolation, used by both servers |
 | `web.py`, `web/` | FastAPI backend and React frontend |
+| `catalog.py` | The projects that the web app offers, and the folders it may show |
 | `evals.py`, `evals/` | Benchmark for rewrites |
 
 ## Upgrade workflow
@@ -174,7 +175,7 @@ Generated code is treated as hostile. `tests/test_sandbox.py` attacks each of th
 | Hostile SQL | A temporary role without admin rights, in a temporary database |
 | Prompt injection in legacy code | Source is passed as data, and every result must still pass verification |
 
-The web app listens on localhost only, checks the `Host` header, and offers only the projects named on the command line. A web page cannot choose the model, the sandbox or a folder.
+The web app listens on localhost only, checks the `Host` header, and refuses requests from other web sites. The page can load projects, but only from folders below one root, which is the home folder or `--root` ([ADR 15](adr/0015-load-projects-in-the-web-app.md)). It cannot choose the model or the sandbox.
 
 What remains:
 
@@ -182,7 +183,7 @@ What remains:
 - Restoring packages runs MSBuild on the solution's own project files, with network. Do not upgrade solutions that you do not trust.
 - The two MCP servers are trusted and can control Docker.
 - Generated SQL can connect to other databases on the same server, so keep that server disposable.
-- The web app has no login. Do not expose it to a network.
+- The web app has no login. Do not expose it to a network. On a computer with several users, choose a small `--root`.
 - `--sandbox local` has none of the container protections.
 
 ## Limits of rewrites

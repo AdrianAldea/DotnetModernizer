@@ -50,6 +50,15 @@ export function App() {
     }
   };
 
+  const remove = async (project: string) => {
+    try {
+      await api.remove(project);
+      await refresh();
+    } catch (error) {
+      setProblem((error as Error).message);
+    }
+  };
+
   const actions = run && {
     onDecide: (approved: boolean) => act(() => api.decide(run.id, approved)),
     onContinue: () => act(() => api.resume(run.id)),
@@ -64,7 +73,12 @@ export function App() {
       {run?.kind === "migration" && <RunView run={run} {...actions!} />}
       {run?.kind === "upgrade" && <UpgradeView run={run} {...actions!} />}
       {!runId && overview && (
-        <StartView overview={overview} onStart={(project, target) => act(() => api.start(project, target))} />
+        <StartView
+          overview={overview}
+          onStart={(project, target) => act(() => api.start(project, target))}
+          onLoaded={refresh}
+          onRemove={remove}
+        />
       )}
     </>
   );

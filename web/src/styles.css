@@ -126,6 +126,80 @@ button.primary {
   border-block: 1px solid var(--line);
   margin-top: -1px;
 }
+.project {
+  flex: 1 1 14rem;
+  display: grid;
+  gap: 0.15rem;
+  justify-items: start;
+}
+.project .quiet {
+  font-size: 0.8125rem;
+}
+button.link {
+  border: 0;
+  padding: 0;
+  font-size: 0.875rem;
+  color: var(--action);
+  text-decoration: underline;
+}
+button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.start .load {
+  display: grid;
+  gap: 0.75rem;
+  margin-top: 0;
+}
+.load label {
+  display: block;
+  margin-bottom: 0.25rem;
+}
+.load .choice {
+  gap: 0.5rem;
+}
+input {
+  flex: 1 1 16rem;
+  min-width: 0;
+  font: inherit;
+  color: inherit;
+  background: var(--fresh);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 0.5rem;
+}
+.folders {
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+.folders header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: center;
+  padding: 0.75rem;
+  border-bottom: 1px solid var(--line);
+}
+.folders header .file {
+  flex: 1 1 12rem;
+}
+.folders > p {
+  padding: 0.75rem;
+}
+.folders ul {
+  max-height: 20rem;
+  overflow-y: auto;
+}
+.folders li {
+  display: flex;
+  gap: 0.75rem;
+  padding: 0.25rem 0.75rem;
+}
+.folders .open {
+  flex: 1;
+  border-color: transparent;
+  text-align: left;
+}
 .runs {
   margin-top: 0.75rem;
 }
