@@ -1,7 +1,8 @@
 """The web app: a small API over `runs.py`, plus the built React frontend.
 
 It is a local tool. It listens on localhost only, and the page can only load folders below the root from
-the command line. The model and the sandbox come from there too, so the page cannot choose them.
+the command line. It can choose a model that is installed in Ollama. Other models and the sandbox come from
+the command line, so the page cannot choose them.
 """
 
 from contextlib import asynccontextmanager, suppress
@@ -16,6 +17,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .catalog import Catalog, Offer
 from .live import Busy, LiveRuns
+from .model_choice import ModelChoice
 from .runs import REPOSITORY, RunStore, Settings
 from .tools import Toolbox
 from .upgrade.fixer import default_model
@@ -33,12 +35,17 @@ class NewProject(BaseModel):
     path: str
 
 
+class NewModel(BaseModel):
+    name: str
+
+
 class Decision(BaseModel):
     approved: bool
 
 
 def create_app(store: RunStore, catalog: Catalog, out: Path, options: dict, toolbox=Toolbox) -> FastAPI:
     live = LiveRuns(store, toolbox)
+    model = ModelChoice(options["model"], options["sandbox"], store.home / "web" / "model.json")
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -84,18 +91,15 @@ def create_app(store: RunStore, catalog: Catalog, out: Path, options: dict, tool
             if len(runs) == 20:
                 break
         return {
-            "projects": [
-                {"name": offer.name, "kind": offer.kind, "path": str(offer.root), "removable": offer.is_loaded}
-                for offer in catalog.offers
-            ],
+            "projects": [{"name": offer.name, "kind": offer.kind, "path": str(offer.root)} for offer in catalog.offers],
             "targets": sorted((version for version in SUPPORT_ENDS if version >= OLDEST_TARGET), reverse=True),
             "recommended": RECOMMENDED,
-            "model": options["model"],
+            "model": model.current,
             "sandbox": options["sandbox"],
             "runs": runs,
         }
 
-    # These three are not async, so FastAPI runs them in a thread and a slow disk does not block the server.
+    # These are not async, so FastAPI runs them in a thread and a slow disk does not block the server.
     @app.get("/api/folders")
     def folders(path: str = "") -> dict:
         try:
@@ -113,12 +117,24 @@ def create_app(store: RunStore, catalog: Catalog, out: Path, options: dict, tool
     @app.delete("/api/projects/{name:path}")
     def remove(name: str) -> dict:
         offer = catalog.get(name)
-        if offer is None or not offer.is_loaded:
+        if offer is None:
             raise HTTPException(404, "Unknown project")
         if live.active and store.load(live.active).project == offer.root:
             raise HTTPException(409, "A run of this project is active. Wait until it stops.")
         catalog.remove(name)
         return {"name": name}
+
+    @app.get("/api/model")
+    def models() -> dict:
+        return model.describe()
+
+    @app.put("/api/model")
+    def choose_model(new: NewModel) -> dict:
+        try:
+            model.choose(new.name)
+        except (ValueError, OSError) as error:
+            raise HTTPException(422, str(error)) from None
+        return {"name": new.name}
 
     @app.post("/api/runs", status_code=201)
     async def create(new: NewRun) -> dict:
@@ -126,13 +142,13 @@ def create_app(store: RunStore, catalog: Catalog, out: Path, options: dict, tool
         if offer is None:
             raise HTTPException(404, "Unknown project")
         live.require_idle()
-        chosen = dict(options)
+        chosen = options | {"model": model.current}
         if offer.kind == "upgrade":
             try:
                 chosen |= {"kind": "upgrade", "target": parse_target(str(new.target))}
             except ValueError as error:
                 raise HTTPException(422, str(error)) from None
-            chosen["model"] = default_model(offer.root, chosen["target"], options["model"])
+            chosen["model"] = default_model(offer.root, chosen["target"], model.current)
         run_id, _ = store.create(offer.root, out, **chosen)
         live.start(run_id)
         return {"id": run_id}

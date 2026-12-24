@@ -47,6 +47,7 @@ const run = (values: Partial<MigrationRun>): MigrationRun => ({
 });
 
 let server: Run;
+const noModel = { current: "replay", default: "replay", installed: [], problem: "" };
 const calls: [string, unknown][] = [];
 
 beforeEach(() => {
@@ -205,7 +206,7 @@ test("attempts show whether they were kept, undone or rejected", async () => {
 
 test("a folder is picked, loaded and removed again", async () => {
   window.location.hash = "";
-  const shop = { name: "Shop", kind: "upgrade", path: "/code/Shop", removable: true };
+  const shop = { name: "Shop", kind: "upgrade", path: "/code/Shop" };
   let projects: (typeof shop)[] = [];
   const requests: string[] = [];
   vi.stubGlobal("fetch", async (path: string, options: RequestInit) => {
@@ -217,6 +218,7 @@ test("a folder is picked, loaded and removed again", async () => {
       return new Response(JSON.stringify({ path: "/code", parent: null, is_project: false, folders }));
     }
     const overview = { projects, targets: [10], recommended: 10, model: "replay", sandbox: "docker", runs: [] };
+    if (path === "/api/model") return new Response(JSON.stringify(noModel));
     return new Response(JSON.stringify(path === "/api/overview" ? overview : { name: "Shop" }));
   });
   render(<App />);
@@ -234,7 +236,7 @@ test("a folder that cannot be loaded says why and keeps the path", async () => {
   vi.stubGlobal("fetch", async (path: string) => {
     if (path === "/api/projects") return new Response(JSON.stringify({ detail: "No solution." }), { status: 422 });
     const overview = { projects: [], targets: [10], recommended: 10, model: "replay", sandbox: "docker", runs: [] };
-    return new Response(JSON.stringify(overview));
+    return new Response(JSON.stringify(path === "/api/model" ? noModel : overview));
   });
   render(<App />);
   const input = await screen.findByLabelText<HTMLInputElement>(/Folder of the solution/);
@@ -251,9 +253,52 @@ test("earlier runs of one project can be told apart", async () => {
     { ...earlier, id: "b", target: 8, started: "2026-12-23T10:00:00+00:00" },
   ];
   const overview = { projects: [], targets: [10], recommended: 10, model: "replay", sandbox: "docker", runs };
-  vi.stubGlobal("fetch", async () => new Response(JSON.stringify(overview)));
+  vi.stubGlobal("fetch", async (path: string) => {
+    return new Response(JSON.stringify(path === "/api/model" ? noModel : overview));
+  });
   render(<App />);
   expect((await screen.findByRole("link", { name: "Shop to .NET 10" })).getAttribute("href")).toBe("#a");
   expect(screen.getByRole("link", { name: "Shop to .NET 8" })).toBeTruthy();
   expect(screen.getByText(/23 Dec 2026/)).toBeTruthy();
+});
+
+test("a local model is chosen, and a refusal keeps the old one", async () => {
+  window.location.hash = "";
+  let model = "replay";
+  const installed = ["ollama:gone:1b", "ollama:qwen3:8b"];
+  vi.stubGlobal("fetch", async (path: string, options: RequestInit) => {
+    if (options.method === "PUT") {
+      const { name } = JSON.parse(options.body as string);
+      if (name === "ollama:gone:1b") return new Response(JSON.stringify({ detail: "Not there." }), { status: 422 });
+      model = name;
+    }
+    if (path === "/api/model") {
+      return new Response(JSON.stringify({ current: model, default: "replay", installed, problem: "" }));
+    }
+    const overview = { projects: [], targets: [10], recommended: 10, model, sandbox: "docker", runs: [] };
+    return new Response(JSON.stringify(overview));
+  });
+  render(<App />);
+  expect(await screen.findByText(/No AI model is connected/)).toBeTruthy();
+  await screen.findByRole("option", { name: "qwen3:8b" });
+  const select = screen.getByLabelText<HTMLSelectElement>(/Fix problems with/);
+  await userEvent.selectOptions(select, "qwen3:8b");
+  await waitFor(() => expect(screen.queryByText(/No AI model is connected/)).toBeNull());
+  expect(select.value).toBe("ollama:qwen3:8b");
+  await userEvent.selectOptions(select, "gone:1b");
+  expect((await screen.findByRole("alert")).textContent).toBe("Not there.");
+  expect(select.value).toBe("ollama:qwen3:8b");
+});
+
+test("without Ollama the chosen model stays visible with the reason", async () => {
+  window.location.hash = "";
+  const choice = { current: "ollama:qwen3:8b", default: "replay", installed: [], problem: "Ollama does not answer." };
+  const overview = { projects: [], targets: [10], recommended: 10, model: choice.current, sandbox: "docker", runs: [] };
+  vi.stubGlobal(
+    "fetch",
+    async (path: string) => new Response(JSON.stringify(path === "/api/model" ? choice : overview)),
+  );
+  render(<App />);
+  expect(await screen.findByText("Ollama does not answer.")).toBeTruthy();
+  expect(screen.getByLabelText<HTMLSelectElement>(/Fix problems with/).value).toBe("ollama:qwen3:8b");
 });

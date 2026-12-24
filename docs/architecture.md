@@ -27,6 +27,7 @@ Two workflows share the same tools, checkpoints, sandbox and web app. [Upgrade](
 | `servers/dotnet.py` | Container isolation, used by both servers |
 | `web.py`, `web/` | FastAPI backend and React frontend |
 | `live.py` | The runs that the web app has started, and how it shows them |
+| `model_choice.py` | The AI model for new runs of the web app, and which ones the page may choose |
 | `catalog.py` | The projects that the web app offers, and the folders it may show |
 | `evals.py`, `evals/` | Benchmark for rewrites |
 
@@ -179,7 +180,7 @@ Generated code is treated as hostile. `tests/test_sandbox.py` attacks each of th
 | Hostile SQL | A temporary role without admin rights, in a temporary database |
 | Prompt injection in legacy code | Source is passed as data, and every result must still pass verification |
 
-The web app listens on localhost only, checks the `Host` header, and refuses requests from other web sites. The page can load projects, but only from folders below one root, which is the home folder or `--root` ([ADR 15](adr/0015-load-projects-in-the-web-app.md)). It cannot choose the model or the sandbox.
+The web app listens on localhost only, checks the `Host` header, and refuses requests from other web sites. The page can load projects, but only from folders below one root, which is the home folder or `--root` ([ADR 15](adr/0015-load-projects-in-the-web-app.md)). It can choose a model that is stored in Ollama ([ADR 16](adr/0016-choose-a-local-model-in-the-web-app.md)). It cannot choose any other model, or the sandbox.
 
 What remains:
 

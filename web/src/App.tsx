@@ -79,7 +79,7 @@ export function App() {
         <StartView
           overview={overview}
           onStart={(project, target) => act(() => api.start(project, target))}
-          onLoaded={refresh}
+          onChanged={refresh}
           onRemove={remove}
         />
       )}
