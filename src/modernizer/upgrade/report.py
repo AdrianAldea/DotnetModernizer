@@ -95,7 +95,8 @@ def write_report(workspace: Workspace, model: str, state: dict, out: Path) -> No
     if assessment["warning"]:
         lines += [f"> {assessment['warning']}", ""]
     if run["outcome"] != "baseline_failed":
-        lines += ["Apply it to your repository with `git apply upgrade.patch`, on a new branch."]
+        purpose = "" if run["outcome"] == "upgraded" else "It is not finished. To solve the open problems by hand: "
+        lines += [f"{purpose}Apply it to your repository with `git apply upgrade.patch`, on a new branch."]
 
     lines += _list("Open problems", [_problem(item) for item in run["problems"]])
     lines += _list("Project changes", [f"`{item['file']}`: {item['text']}" for item in assessment["changes"]])

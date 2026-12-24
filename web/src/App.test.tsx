@@ -147,6 +147,7 @@ const upgrade = (values: Partial<UpgradeRun>): UpgradeRun => ({
   review: [],
   remaining: [],
   unstable: [],
+  failing_before: [],
   baseline_note: "",
   files: [{ path: "App.csproj", before: "net6.0\n", after: "net10.0\n", by_ai: false }],
   ...values,
@@ -182,6 +183,7 @@ test("attempts show whether they were kept, undone or rejected", async () => {
     outcome: "incomplete",
     evidence: "It builds, but it behaves differently.",
     baseline_note: "The old version ran on Mono.",
+    failing_before: ["Shop.Tests.Mail"],
     problems: [problem],
     history: [
       { attempt: 1, event: "proposed", explanation: "First", edited: ["A.cs"], reasons: [] },
@@ -196,6 +198,8 @@ test("attempts show whether they were kept, undone or rejected", async () => {
   expect(screen.getByText(/Rejected before it was tried. A.cs: This is a test/)).toBeTruthy();
   expect(screen.getByText("Kept, with 1 problem left.")).toBeTruthy();
   expect(screen.getByText("The old version ran on Mono.")).toBeTruthy();
+  expect(screen.getByText("Failed before the upgrade, so not compared: Shop.Tests.Mail.")).toBeTruthy();
+  expect(screen.getByText(/To finish it by hand/)).toBeTruthy();
   expect(screen.getByText("It builds, but it behaves differently.").closest(".result-bad")).toBeTruthy();
 });
 

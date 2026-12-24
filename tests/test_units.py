@@ -459,3 +459,8 @@ def test_the_commands_for_the_patch_work_with_spaces(tmp_path, capsys):
     printed = capsys.readouterr().out
     assert f'cd "{settings.project}"\n' in printed
     assert f'git apply "{settings.out / "upgrade.patch"}"' in printed and "&&" not in printed
+    assert "To use it:" in printed
+
+    cli._print_upgrade_result(run | {"outcome": "incomplete"}, settings, settings.out / "report.md")
+    printed = capsys.readouterr().out
+    assert "To finish it by hand:" in printed and "To use it:" not in printed

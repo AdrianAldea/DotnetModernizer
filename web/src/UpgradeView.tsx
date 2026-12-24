@@ -62,7 +62,7 @@ function Summary({ run, onDecide, onContinue }: Props) {
           {run.baseline_note && <p>{run.baseline_note}</p>}
           {run.outcome !== "baseline_failed" && (
             <p>
-              To use it, run <code>git apply "{run.out}/upgrade.patch"</code> on a new branch.
+              {run.outcome === "upgraded" ? "To use it" : "To finish it by hand"}, run <code>git apply "{run.out}/upgrade.patch"</code> on a new branch.
             </p>
           )}
         </div>
@@ -199,6 +199,9 @@ function OverviewPage({ run }: { run: UpgradeRun }) {
           </ul>
         )}
         {run.unstable.length > 0 && <p className="quiet">Left out: {run.unstable.join("; ")}.</p>}
+        {run.failing_before.length > 0 && (
+          <p className="quiet">Failed before the upgrade, so not compared: {run.failing_before.join("; ")}.</p>
+        )}
       </Section>
       <Section title="Updated without AI">
         <ul className="entries">
