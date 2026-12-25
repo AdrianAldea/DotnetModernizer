@@ -166,6 +166,7 @@ uv run modernizer run samples/legacy-orders --model ollama:qwen2.5-coder:7b
 - In the web app, choose the model under **AI model**. It is used for new runs, also after a restart. Only models that are stored in your Ollama are offered; for a hosted model, start `serve` with `--model`.
 - The name after `ollama:` is any model that `ollama list` shows. Pick the largest one that fits in your GPU memory. `upgrade` and `eval` accept it too.
 - The tool asks for a context of 16,384 tokens, because Ollama's default is often 4,096 and too small for these prompts. Set `OLLAMA_CONTEXT_LENGTH` to change it. A larger context needs more memory. Upgrades send more code than rewrites, so they may need it.
+- Some models think before they answer. If the thoughts use up the length limit of an answer, the tool asks once more without thinking. The report counts both calls.
 - **Ollama on Windows, this tool in WSL:** if `curl http://localhost:11434/api/version` fails in WSL, put `networkingMode=mirrored` under `[wsl2]` in `%USERPROFILE%\.wslconfig` and run `wsl --shutdown`, or install Ollama inside WSL. For an Ollama on another address, set `OLLAMA_HOST`.
 
 The report of a live run also lists the model calls, tokens and model seconds.
