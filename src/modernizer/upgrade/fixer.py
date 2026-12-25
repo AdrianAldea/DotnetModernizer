@@ -79,7 +79,7 @@ class LiveFixer:
         self._system = SYSTEM.format(source=label(source), target=label(target))
 
     async def propose(self, request: dict) -> tuple[Proposal, Usage]:
-        repeats, model = request["repeats"], self._model
+        repeats, model = request.get("repeats", 0), self._model
         if repeats and getattr(model, "num_ctx", None):  # only Ollama models, which run at temperature 0
             # Almost the same question gets the same answer again. The seed keeps the run repeatable.
             model = model.model_copy(update={"temperature": _TEMPERATURE_AFTER_REPEAT, "seed": repeats})
@@ -143,7 +143,7 @@ class Applied:
     files: dict[str, str] = field(default_factory=dict)  # the changed files with their full new text
     rejected: list[str] = field(default_factory=list)  # not allowed, so nothing of the proposal is used
     skipped: list[str] = field(default_factory=list)  # edits that do not fit the file, which is left as it is
-    present: list[str] = field(default_factory=list)  # edits that an earlier attempt already made
+    present: list[str] = field(default_factory=list)  # edits that would change nothing
     review: list[dict] = field(default_factory=list)  # accepted, but a person should look at it
 
 
@@ -160,6 +160,9 @@ def guard(proposal: Proposal, read, known: set[str], test_files: set[str], broke
         before = (result.files.get(file) or read(file)) if exists and _is_source(file) else ""
         if reason := _why_forbidden(file, file in test_files and file not in broken):
             result.rejected.append(f"{file}: {reason}")
+            continue
+        if edit.old and _unix(edit.old) == _unix(edit.new):
+            result.present.append(f"{file}: This edit changes nothing, because `old` and `new` are the same")
             continue
         if _is_present(edit, before):
             result.present.append(f"{file}: This change is already in the file. What is still wrong has another cause")
@@ -197,7 +200,7 @@ def _is_present(edit: Edit, before: str) -> bool:
     """Is this edit in the file already? `old` can be a part of `new`, so it may only be left inside of `new`."""
     old, new = _unix(edit.old), _unix(edit.new)
     is_telling = len(new.strip()) >= 10  # a text such as "}" is in every file
-    return bool(old) and old != new and is_telling and new in before and old not in before.replace(new, "")
+    return bool(old) and is_telling and new in before and old not in before.replace(new, "")
 
 
 def _why_misfit(edit: Edit, exists: bool, before: str) -> str:

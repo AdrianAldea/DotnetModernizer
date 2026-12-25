@@ -568,6 +568,8 @@ def test_when_a_change_is_kept():
     assert not is_better([error, problem("e2", "error")], False, [error], False)
     assert not is_better([problem("x", count=3)], True, [problem("x", count=2)], True)
     assert is_better([], True, [problem("x", "obsolete")], True)
+    assert is_better([problem("y")], True, [problem("x")], True), "another wrong result can be a step forward"
+    assert not is_better([problem("x") | {"line": 7}], True, [problem("x")], True), "it had no effect"
 
 
 def test_only_files_that_do_not_compile_are_taken_back():
@@ -698,6 +700,7 @@ def test_a_file_with_an_edit_that_does_not_fit_is_left_out(file, old, new, reaso
         ("int x = 1;", "int x = 1; int z = 1;", False),
         ("int y = 1;", "int x = 1;", False),  # `old` is still there on its own
         ("int z = 1;", "}", False),
+        ("int x = 1;", "int x = 1;", True),  # it changes nothing
         ("int z = 1;", "", False),
     ],
 )

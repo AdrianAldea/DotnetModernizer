@@ -6,6 +6,8 @@
 
 **Decision.**
 - An edit that is already in the file is recognized and left out. The rest of the proposal is used. If nothing is left, the model is told that the change is in the file and that the remaining problem has another cause.
+- An edit whose old and new text are the same is treated like that too.
+- A change that builds but leaves exactly the same problems is undone. Before, it was kept, and the next attempts started from a wrong guess instead of the original code.
 - After a kept fix, the code is scanned again. The model sees only the known breaking changes that are still there.
 - A repeated answer is named in the history, but its edits are not shown again, because models tend to copy what they see.
 - After a repeated answer, a local model is asked with a temperature of 0.7 and a fixed seed.
