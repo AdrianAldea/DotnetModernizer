@@ -179,6 +179,7 @@ test("old versions have their real names, and equal findings are grouped", async
 
 test("attempts show whether they were kept, undone or rejected", async () => {
   const problem = { kind: "behavior" as const, message: "before: a | now: b", file: "", line: 0, code: "" };
+  const error = { kind: "error" as const, message: "; expected", file: "B.cs", line: 3, code: "CS1002" };
   server = upgrade({
     status: "finished",
     outcome: "incomplete",
@@ -192,12 +193,20 @@ test("attempts show whether they were kept, undone or rejected", async () => {
       { attempt: 2, event: "rejected", explanation: "Second", edited: [], reasons: ["A.cs: This is a test"] },
       { attempt: 3, event: "proposed", explanation: "Third", edited: ["A.cs"], reasons: [] },
       { attempt: 3, event: "kept", problems: [problem] },
+      { attempt: 4, event: "proposed", explanation: "Fourth", edited: ["A.cs"], reasons: [] },
+      { attempt: 4, event: "undone", problems: [error] },
+      { attempt: 5, event: "proposed", explanation: "Fifth", edited: ["A.cs", "B.cs"], reasons: [], skipped: ["C.cs: There is no such file"] },
+      { attempt: 5, event: "kept", problems: [problem], dropped: ["B.cs"], errors: [error] },
     ],
   });
   render(<App />);
   expect(await screen.findByText(/Undone, because it did not improve/)).toBeTruthy();
   expect(screen.getByText(/Rejected before it was tried. A.cs: This is a test/)).toBeTruthy();
   expect(screen.getByText("Kept, with 1 problem left.")).toBeTruthy();
+  expect(screen.getByText("Undone, because it did not build.")).toBeTruthy();
+  expect(screen.getByText("Kept without the change in B.cs, which did not build, with 1 problem left.")).toBeTruthy();
+  expect(screen.getByText("Show the build errors")).toBeTruthy();
+  expect(screen.getByText("Not used: C.cs: There is no such file.")).toBeTruthy();
   expect(screen.getByText("The old version ran on Mono.")).toBeTruthy();
   expect(screen.getByText("Failed before the upgrade, so not compared: Shop.Tests.Mail.")).toBeTruthy();
   expect(screen.getByText(/To finish it by hand/)).toBeTruthy();

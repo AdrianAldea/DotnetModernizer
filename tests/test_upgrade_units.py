@@ -21,10 +21,10 @@ from modernizer.servers.solution import (
 )
 from modernizer.upgrade import compare, frameworks, nuget, rules
 from modernizer.upgrade.assessment import Config, find_targets
-from modernizer.upgrade.compare import expectations, find_problems, is_better
+from modernizer.upgrade.compare import expectations, find_problems, is_better, without_errors
 from modernizer.upgrade.fixer import Edit, PackageChange, Proposal, create_fixer, guard
 from modernizer.upgrade.graph import frameworks_to_run
-from modernizer.upgrade.repair import change_packages, why_not_add
+from modernizer.upgrade.repair import change_packages, earlier_attempts, repeated, why_not_add, with_code
 from modernizer.upgrade.report import group_findings
 from modernizer.upgrade.scan import compiled_together
 from modernizer.upgrade.workspace import Snapshot, Workspace
@@ -570,6 +570,71 @@ def test_when_a_change_is_kept():
     assert is_better([], True, [problem("x", "obsolete")], True)
 
 
+def test_only_files_that_do_not_compile_are_taken_back():
+    before = {"App.csproj": "new", "B.cs": "b1"}
+    after = before | {"A.cs": "a2", "B.cs": "b2", "C.cs": "c2"}
+    known = {"App.csproj", "A.cs", "B.cs", "C.cs", "D.cs"}
+
+    def error(file):
+        return problem("e", "error") | {"file": file}
+
+    assert without_errors(before, after, [error("B.cs"), error("B.cs")], known) == (after | {"B.cs": "b1"}, ["B.cs"])
+    files, left_out = without_errors(before, after, [error("C.cs")], known)
+    assert (files, left_out) == ({"App.csproj": "new", "A.cs": "a2", "B.cs": "b2"}, ["C.cs"])
+
+    inseparable = {
+        "it builds, but behaves differently": (after, [problem("x")]),
+        "an error in a file that was not changed": (after, [error("B.cs"), error("D.cs")]),
+        "an error without a file": (after, [error("")]),
+        "every changed file has an error": (after, [error("A.cs"), error("B.cs"), error("C.cs")]),
+        "a new file": (after | {"New.cs": "n"}, [error("B.cs")]),
+        "a package": (after | {"App.csproj": "newer"}, [error("B.cs")]),
+    }
+    for reason, (files, problems) in inseparable.items():
+        assert without_errors(before, files, problems, known) == (before, []), reason
+
+
+def test_the_model_sees_what_became_of_its_edits():
+    edits = [{"file": file, "old": "x", "new": "y"} for file in ("A.cs", "./B.cs")]
+    error = problem("; expected", "error") | {"file": "B.cs"}
+
+    def proposed(attempt, event="proposed", reasons=()):
+        return {"attempt": attempt, "event": event, "explanation": "Why", "edits": edits, "reasons": list(reasons)}
+
+    history = [
+        proposed(1),
+        {"attempt": 1, "event": "undone", "problems": [error]},
+        proposed(2, "rejected", ["A.cs: There is no such file"]),
+        proposed(3),
+        {"attempt": 3, "event": "kept", "problems": [], "dropped": ["B.cs"], "errors": [error]},
+        proposed(4),
+        {"attempt": 4, "event": "kept", "problems": []},
+    ]
+    undone, rejected, partly, kept = earlier_attempts(history)
+    assert (undone["edits"], undone["caused"]) == (edits, [error])
+    assert (rejected["edits"], rejected["reasons"]) == (edits, ["A.cs: There is no such file"])
+    assert (partly["undone_edits"], partly["caused"]) == ([edits[1]], [error]), "the other edit is in the files"
+    assert kept == {"attempt": 4, "explanation": "Why", "result": "kept"}
+
+
+def test_an_answer_that_already_failed_is_not_tried_again():
+    again = Proposal(explanation="Other words", read=[], edits=[Edit(file="A.cs", old="x", new="y")], packages=[])
+    edits = [edit.model_dump() for edit in again.edits]
+    history = [{"attempt": 1, "event": "proposed", "explanation": "", "edits": edits, "reasons": []}]
+    undone = {"attempt": 1, "event": "undone", "problems": []}
+    assert "attempt 1" in repeated(again, [*history, undone])
+    assert not repeated(again, [*history, undone | {"event": "kept"}])
+    assert not repeated(again.model_copy(update={"edits": []}), [*history, undone])
+
+
+def test_problems_come_with_their_line(tmp_path):
+    (tmp_path / "app").mkdir()
+    (tmp_path / "app/A.cs").write_text("class A\n{\n    int x;\n}\n")
+    snapshot = Snapshot(Workspace.create(tmp_path / "app", tmp_path / "work"), {})
+    items = [problem("e") | {"file": "A.cs", "line": 3}, problem("e") | {"file": "A.cs", "line": 99}, problem("e")]
+    assert [item.get("code_line") for item in with_code(items, snapshot)] == ["int x;", None, None]
+
+
 # --- What the AI may change
 
 SOURCE = {"src/A.cs": "class A { int x = 1; int y = 1; }", "tests/T.cs": "class T { }"}
@@ -598,10 +663,6 @@ def test_edits_are_applied_in_order():
         ("src/A.csproj", "", "x", "Only source files"),
         ("Directory.Build.targets", "", "<Exec Command='curl' />", "Only source files"),
         ("tests/T.cs", "class T", "class U", "This is a test"),
-        ("src/Missing.cs", "a", "b", "no such file"),
-        ("src/A.cs", "", "class Z { }", "already exists"),
-        ("src/A.cs", "= 1;", "= 2;", "appears 2 times"),
-        ("src/A.cs", "nothing", "x", "appears 0 times"),
         ("src/A.cs", "class A", "#pragma warning disable\nclass A", "pragma"),
         ("src/A.cs", "int x = 1;", "int x() { try { } catch { } return 1; }", "Swallows"),
         ("src/A.cs", "int x = 1;", "int x => throw new NotImplementedException();", "exception"),
@@ -611,6 +672,22 @@ def test_forbidden_edits_reject_the_whole_proposal(file, old, new, reason):
     applied = check(("src/B.cs", "", "class B { }"), (file, old, new))
     assert applied.files == {}
     assert reason in " ".join(applied.rejected)
+
+
+@pytest.mark.parametrize(
+    ("file", "old", "new", "reason"),
+    [
+        ("src/Missing.cs", "a", "b", "no such file"),
+        ("src/A.cs", "", "class Z { }", "already exists"),
+        ("src/A.cs", "= 1;", "= 2;", "appears 2 times"),
+        ("src/A.cs", "nothing", "x", "appears 0 times"),
+    ],
+)
+def test_a_file_with_an_edit_that_does_not_fit_is_left_out(file, old, new, reason):
+    applied = check(("src/B.cs", "", "class B { }"), ("src/A.cs", "int x", "MD5 x"), (file, old, new))
+    assert "src/B.cs" in applied.files and file not in applied.files, "also without the edits that do fit"
+    assert reason in " ".join(applied.skipped) and applied.rejected == []
+    assert (applied.review == []) == (file == "src/A.cs")
 
 
 def test_a_test_may_be_edited_when_it_does_not_compile():

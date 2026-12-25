@@ -464,3 +464,10 @@ def test_the_commands_for_the_patch_work_with_spaces(tmp_path, capsys):
     cli._print_upgrade_result(run | {"outcome": "incomplete"}, settings, settings.out / "report.md")
     printed = capsys.readouterr().out
     assert "To finish it by hand:" in printed and "To use it:" not in printed
+
+
+def test_an_upgrade_gets_more_attempts_than_a_rewrite(tmp_path):
+    store = RunStore(tmp_path)
+    assert store.create(tmp_path, tmp_path)[1].max_attempts == 3
+    assert store.create(tmp_path, tmp_path, kind="upgrade", max_attempts=None)[1].max_attempts == 5
+    assert store.create(tmp_path, tmp_path, kind="upgrade", max_attempts=1)[1].max_attempts == 1

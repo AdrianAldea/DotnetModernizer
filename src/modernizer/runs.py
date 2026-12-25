@@ -30,6 +30,10 @@ REPOSITORY = Path(__file__).resolve().parents[2]
 KNOWLEDGE = REPOSITORY / "knowledge"
 
 
+# An upgrade has more steps: first it must build, then behave the same, and obsolete APIs come last.
+DEFAULT_ATTEMPTS = {"migration": 3, "upgrade": 5}
+
+
 class Settings(BaseModel):
     kind: Literal["migration", "upgrade"] = "migration"
     project: Path
@@ -50,7 +54,10 @@ class RunStore:
         self.workspaces = self.home / "upgrades"
 
     def create(self, project: Path, out: Path, **options) -> tuple[str, Settings]:
+        """`max_attempts` may be None or missing. Then the default for the kind of run is used."""
         run_id = uuid.uuid4().hex[:8]
+        if options.get("max_attempts") is None:
+            options["max_attempts"] = DEFAULT_ATTEMPTS[options.get("kind", "migration")]
         settings = Settings(project=project.resolve(), out=(out / run_id).resolve(), **options)
         self.home.mkdir(parents=True, exist_ok=True)
         (self.home / f"{run_id}.json").write_text(settings.model_dump_json(), "utf-8")

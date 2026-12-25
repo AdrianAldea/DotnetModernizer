@@ -19,10 +19,10 @@ from ..knowledge import KnowledgeBase
 from ..tools import Toolbox
 from . import frameworks, legacy, nuget, rules
 from .assessment import Check, assess
-from .compare import blocking, expectations, find_problems, is_better
+from .compare import blocking, expectations, find_problems, is_better, without_errors
 from .fixer import Fixer, guard
 from .legacy import Lookup
-from .repair import add_usage, ask_for_fix, change_packages, new_packages
+from .repair import add_usage, ask_for_fix, change_packages, new_packages, repeated, with_code
 from .scan import scan
 from .workspace import Snapshot, Workspace
 
@@ -40,7 +40,8 @@ class State(TypedDict, total=False):
     best: dict  # {"files", "problems", "built"}: where the next attempt starts
     attempt: int
     history: Annotated[list[dict], operator.add]
-    review: Annotated[list[dict], operator.add]
+    review: Annotated[list[dict], operator.add]  # of the changes that were kept
+    unconfirmed: list[dict]  # the review notes of the change that is being verified
     usage: Annotated[dict[str, float], add_usage]
     remaining: list[dict]
     outcome: str  # upgraded, incomplete or baseline_failed
@@ -128,28 +129,40 @@ class _Steps:
         return {"files": files | rules.set_versions(texts, wanted), "restore": True}
 
     async def verify(self, state: State) -> Command[Literal["fix", "finish"]]:
-        attempt, files, assessment = state["attempt"], state["files"], state["assessment"]
+        attempt, best = state["attempt"], state.get("best")
         _announce("verifying", attempt)
-        known = state["baseline"]["outputs"]
-        programs = [program | {"skip": str(index) not in known} for index, program in enumerate(assessment["programs"])]
-        snapshot = Snapshot(self._workspace_of(), files)
-        result = await self._run(snapshot, self._target, assessment, programs, restore=state["restore"])
-        current = {
-            "files": files,
-            "problems": find_problems(result, state["baseline"], self._target),
-            "built": result["built"],
-        }
-        best = state.get("best")
-        if best and not is_better(current["problems"], current["built"], best["problems"], best["built"]):
-            entry = {"attempt": attempt, "event": "undone", "problems": current["problems"]}
-            projects_changed = _project_files(best["files"]) != _project_files(files)
+        current = await self._check(state, state["files"])
+        failed, dropped = current["problems"], []
+        tried = Snapshot(self._workspace_of(), state["files"])
+        if best and not _improves(current, best):
+            known = Snapshot(self._workspace_of(), best["files"]).paths
+            files, left_out = without_errors(best["files"], state["files"], failed, known)
+            partial = await self._check(state, files) if left_out else best
+            if _improves(partial, best) and not _improves(best, partial):  # "as good as before" is not enough here
+                current, dropped = partial, left_out
+        if best and not _improves(current, best):
+            entry = {"attempt": attempt, "event": "undone", "problems": with_code(failed, tried)}
+            projects_changed = _project_files(best["files"]) != _project_files(state["files"])
             change, current = {"history": [entry], "restore": projects_changed}, best
         else:
             change = {"best": current, "restore": False}
             if attempt:
-                change["history"] = [{"attempt": attempt, "event": "kept", "problems": current["problems"]}]
+                entry = {"attempt": attempt, "event": "kept", "problems": current["problems"]}
+                change["history"] = [
+                    entry | ({"dropped": dropped, "errors": with_code(failed, tried)} if dropped else {})
+                ]
+                change["review"] = [note for note in state.get("unconfirmed", []) if note["file"] not in dropped]
         can_continue = current["problems"] and self._fixer and attempt < self._max_attempts
         return Command(update=change | current, goto="fix" if can_continue else "finish")
+
+    async def _check(self, state: State, files: dict[str, str | None]) -> dict:
+        """Build and run the new version with these files, and compare it with the old one."""
+        assessment, known = state["assessment"], state["baseline"]["outputs"]
+        programs = [program | {"skip": str(index) not in known} for index, program in enumerate(assessment["programs"])]
+        snapshot = Snapshot(self._workspace_of(), files)
+        result = await self._run(snapshot, self._target, assessment, programs, restore=state["restore"])
+        problems = find_problems(result, state["baseline"], self._target)
+        return {"files": files, "problems": problems, "built": result["built"]}
 
     async def fix(self, state: State) -> Command[Literal["fix", "verify", "finish"]]:
         attempt, snapshot = state["attempt"] + 1, Snapshot(self._workspace_of(), state["files"])
@@ -160,21 +173,26 @@ class _Steps:
         broken = {item["file"] for item in state["problems"] if item["kind"] == "error"}
         applied = guard(proposal, snapshot.read, snapshot.paths, test_files, broken)
         package_files, not_allowed = await change_packages(proposal, snapshot, self._lookup)
-        rejected = applied.rejected + not_allowed
+        same = repeated(proposal, state.get("history", []))
+        rejected, skipped = applied.rejected or ([same] if same else []), applied.skipped + not_allowed
         changed = {} if rejected else applied.files | package_files
+        if not changed and not rejected:
+            rejected, skipped = skipped, []
         entry = {
             "attempt": attempt,
             "event": "rejected" if rejected else "proposed",
             "explanation": proposal.explanation,
             "edited": sorted(changed),
+            "edits": [edit.model_dump() for edit in proposal.edits],
             "reasons": rejected or ([] if changed else ["The proposal contains no change"]),
+            "skipped": skipped,
         }
         update = {"attempt": attempt, "history": [entry], "usage": usage}
         if not changed:
             return Command(update=update, goto="fix" if attempt < self._max_attempts else "finish")
         update |= {
             "files": state["files"] | changed,
-            "review": applied.review + new_packages(package_files, snapshot.read),
+            "unconfirmed": applied.review + new_packages(package_files, snapshot.read),
             "restore": bool(package_files) or state["restore"],
         }
         return Command(update=update, goto="verify")
@@ -184,7 +202,9 @@ class _Steps:
         assessment, history = state["assessment"], state.get("history", [])
         is_solved = not blocking(state["problems"])
         if is_solved:
-            kept = {entry["attempt"] for entry in history if entry["event"] == "kept"}
+            # The explanation of a change that was used in part also describes the part that failed.
+            partly = {entry["attempt"] for entry in history if entry.get("dropped") or entry.get("skipped")}
+            kept = {entry["attempt"] for entry in history if entry["event"] == "kept"} - partly
             path = rules.describe_path(assessment["source"], self._target)
             for entry in history:
                 if entry["event"] == "proposed" and entry["attempt"] in kept:
@@ -250,6 +270,10 @@ def build_graph(
     graph.add_edge("update", "verify")
     graph.add_edge("finish", END)
     return graph.compile(checkpointer=checkpointer)
+
+
+def _improves(new: dict, old: dict) -> bool:
+    return is_better(new["problems"], new["built"], old["problems"], old["built"])
 
 
 def _announce(step: str, attempt: int = 0) -> None:
