@@ -1,0 +1,1 @@
+SQL Server returns an integer for AVG over an integer column and cuts off the decimals; PostgreSQL returns numeric, so use trunc. SQL Server also sorts NULL first in ascending order, so add NULLS FIRST.

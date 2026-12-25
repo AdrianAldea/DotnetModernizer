@@ -125,6 +125,8 @@ export interface UpgradeRun extends CommonRun {
   review: Note[];
   remaining: Finding[];
   unstable: string[];
+  /** Tests that failed on the old version already, so they are not compared */
+  failing_before: string[];
   /** How far the run of the old version can be trusted */
   baseline_note: string;
   files: ChangedFile[];

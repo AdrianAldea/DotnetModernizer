@@ -1,0 +1,13 @@
+CREATE FUNCTION get_department_hours(p_year integer, p_month integer)
+RETURNS TABLE (department varchar, entries bigint, average_minutes numeric, hours bigint)
+LANGUAGE sql STABLE
+AS $$
+    SELECT d.name, count(*), avg(t.minutes), sum(t.minutes) / 60
+    FROM time_entries t
+    JOIN employees e ON e.employee_id = t.employee_id
+    LEFT JOIN departments d ON d.department_id = e.department_id
+    WHERE t.work_date >= make_date(p_year, p_month, 1)
+      AND t.work_date < make_date(p_year, p_month, 1) + interval '1 month'
+    GROUP BY d.name
+    ORDER BY d.name;
+$$;

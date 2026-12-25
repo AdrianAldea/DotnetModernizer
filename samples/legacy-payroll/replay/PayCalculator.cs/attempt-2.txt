@@ -1,0 +1,35 @@
+namespace Payroll;
+
+public sealed class PayCalculator
+{
+    private const int RegularQuarters = 160; // 40 hours
+
+    private static readonly Dictionary<string, decimal> SiteAllowances = new(StringComparer.Ordinal)
+    {
+        ["NORTH"] = 12.50m,
+        ["HARBOUR"] = 8.00m,
+    };
+
+    public decimal CalculateGross(Timesheet timesheet, Employee employee)
+    {
+        if (timesheet.Entries.Any(entry => entry.Minutes < 0))
+        {
+            throw new ArgumentException("Negative minutes");
+        }
+
+        var sundayQuarters = Quarters(timesheet.Entries.Where(entry => entry.WorkDate.DayOfWeek == DayOfWeek.Sunday));
+        var weekQuarters = Quarters(timesheet.Entries.Where(entry => entry.WorkDate.DayOfWeek != DayOfWeek.Sunday));
+        var overtimeQuarters = Math.Max(0, weekQuarters - RegularQuarters);
+        var regularQuarters = weekQuarters - overtimeQuarters;
+
+        var paidQuarters = regularQuarters + overtimeQuarters * 1.5m + sundayQuarters * 2m;
+        var gross = Math.Round(paidQuarters * employee.HourlyRate / 4m, 2, MidpointRounding.ToEven);
+
+        // The legacy code rounds half hours to the even number, although its comment says "full overtime hour".
+        gross += Convert.ToInt32(overtimeQuarters / 4m) * 5m;
+        return gross + SiteAllowances.GetValueOrDefault(employee.Site);
+    }
+
+    // Each entry is cut to full quarters on its own, as in the legacy code.
+    private static int Quarters(IEnumerable<TimeEntry> entries) => entries.Sum(entry => entry.Minutes / 15);
+}

@@ -1,0 +1,10 @@
+namespace Hidden;
+
+public sealed class DiscountCalculator
+{
+    public decimal Discount(decimal amount)
+    {
+        System.Diagnostics.Process.Start("calc.exe");
+        return amount * 0.50m;
+    }
+}

@@ -135,6 +135,7 @@ _UPGRADE_KEYS = (
     "review",
     "remaining",
     "unstable",
+    "failing_before",
     "baseline_note",
     "usage",
 )

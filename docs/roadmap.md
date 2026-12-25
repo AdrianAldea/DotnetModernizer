@@ -12,7 +12,7 @@ LangGraph workflow, two MCP servers, retrieval, reflection, approval, checkpoint
 - [x] Tokens, API retries, hidden connection string passwords
 - [x] Local models with Ollama, so a live run needs no key
 - [x] Choose a local model in the web app
-- [ ] Run a live model on the sample and publish the pass rate. The first two runs with `qwen3:8b` are in the README; they were made before the answer limit and before this version
+- [ ] Run a live model on the sample and publish the pass rate. Five runs with `qwen3:8b` are in the README. Open: repeat them with the corrected note about data access, and with a larger model
 
 ## Phase 3: version upgrades (done, except live results)
 - [x] .NET Framework 4.x, .NET Core 1.0 to 3.1 and .NET 5 to 10 as source, .NET 8 to 11 as target
@@ -20,7 +20,8 @@ LangGraph workflow, two MCP servers, retrieval, reflection, approval, checkpoint
 - [x] Run the old and new version side by side: tests, program output, HTTP responses
 - [x] Roslyn rules and notes for breaking changes that still compile
 - [x] Package updates, Dockerfiles, GitHub and Azure pipelines, patch for git
-- [ ] Upgrade a real solution with a live model and publish the result. Needs an API key
+- [x] Upgrade a sample without recorded answers with a live model: `samples/net6-bookings`, see the README
+- [ ] Upgrade a real solution with a live model and publish the result
 - [ ] Benchmark with recorded and live results, like the one for rewrites
 - [ ] Private NuGet feeds
 - [ ] Old-style Visual Basic projects
