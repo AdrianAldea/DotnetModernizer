@@ -640,9 +640,13 @@ async def test_a_framework_solution_moves_to_modern_net(tmp_path, sdks, configur
     store = RunStore(tmp_path / "home")
     run, out = await upgrade(store, project, tmp_path / "out", 10)
     assert run["outcome"] == "upgraded", run["problems"]
-    assert run["evidence"] == "It builds and behaves like the old version in 12 output lines of 1 program.", run[
-        "baseline_note"
-    ]
+    assert run["evidence"] == (
+        "It builds and behaves like the old version in 12 output lines of 1 program. "
+        "But 3 changed methods gave other results in edge cases."
+    )
+    # The recorded fixes repair the output, but numbers are still rounded in the new way elsewhere.
+    names = {item["message"].partition(" was changed")[0] for item in run["problems"]}
+    assert names == {"Exporter.Encode", "Exporter.Export", "Money.Label"}
     assert {"delegate-begin-invoke", "code-pages", "number-format", "number-rounding"} == {
         item["id"] for item in run["assessment"]["findings"]
     }
