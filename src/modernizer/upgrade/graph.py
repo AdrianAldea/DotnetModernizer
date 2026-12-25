@@ -16,8 +16,8 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, RetryPolicy, interrupt
 
 from ..knowledge import KnowledgeBase
-from ..tools import Toolbox
-from . import frameworks, legacy, nuget, rules
+from ..tools import Toolbox, ToolError
+from . import edges, frameworks, legacy, nuget, rules
 from .assessment import Check, assess
 from .compare import blocking, expectations, find_problems, is_better, without_errors
 from .fixer import Fixer, guard
@@ -37,7 +37,8 @@ class State(TypedDict, total=False):
     restore: bool
     built: bool
     problems: list[dict]
-    best: dict  # {"files", "problems", "built"}: where the next attempt starts
+    edges: dict  # what `edges.probe` compared: {"methods", "cases", "left_out"}
+    best: dict  # {"files", "problems", "built", "edges"}: where the next attempt starts
     attempt: int
     history: Annotated[list[dict], operator.add]
     review: Annotated[list[dict], operator.add]  # of the changes that were kept
@@ -161,8 +162,43 @@ class _Steps:
         programs = [program | {"skip": str(index) not in known} for index, program in enumerate(assessment["programs"])]
         snapshot = Snapshot(self._workspace_of(), files)
         result = await self._run(snapshot, self._target, assessment, programs, restore=state["restore"])
-        problems = find_problems(result, state["baseline"], self._target)
-        return {"files": files, "problems": problems, "built": result["built"]}
+        problems, compared = find_problems(result, state["baseline"], self._target), {}
+        if state["attempt"] and not blocking(problems):
+            compared = await self._check_edges(state, files)
+            problems = compared.pop("problems") + problems
+        return {"files": files, "problems": problems, "built": result["built"], "edges": compared}
+
+    async def _check_edges(self, state: State, files: dict[str, str | None]) -> dict:
+        """Tests and output are right. Do the changed methods also give the old results for unusual values?"""
+        _announce("probing", state["attempt"])
+        assessment, workspace = state["assessment"], self._workspace_of()
+        source = assessment["source"]
+        old, new = Snapshot(workspace, assessment["baseline_files"]), Snapshot(workspace, files)
+        before, after = edges.changed_code(old, new)
+        if not before:
+            return {"methods": 0, "cases": 0, "problems": [], "left_out": []}
+
+        def runner(snapshot: Snapshot, version: float, **options) -> edges.Run:
+            async def run(extra: dict[str, str], targets: list[str], programs: list[dict]) -> dict:
+                changed = Snapshot(workspace, snapshot.changed | extra)
+                plan = {"targets": targets, "tests": []}
+                return await self._run(changed, version, plan, programs, keep_going=True, **options)
+
+            return run
+
+        roll_forward = frameworks.runs_on(source) != source
+        try:
+            found = await self._tools.call("analysis", "changed_methods", before=before, after=after)
+            return await edges.probe(
+                found["methods"],
+                edges.Side(
+                    source, old.texts(rules.is_relevant), runner(old, source, rounds=2, roll_forward=roll_forward)
+                ),
+                edges.Side(self._target, new.texts(rules.is_relevant), runner(new, self._target)),
+            )
+        except ToolError as error:  # the other results are still valid
+            reason = f"Edge cases of the changed methods, because the check failed: {str(error)[:300]}"
+            return {"methods": 0, "cases": 0, "problems": [], "left_out": [reason]}
 
     async def fix(self, state: State) -> Command[Literal["fix", "verify", "finish"]]:
         attempt, snapshot = state["attempt"] + 1, Snapshot(self._workspace_of(), state["files"])
@@ -206,8 +242,10 @@ class _Steps:
             partly = {entry["attempt"] for entry in history if entry.get("dropped") or entry.get("skipped")}
             kept = {entry["attempt"] for entry in history if entry["event"] == "kept"} - partly
             path = rules.describe_path(assessment["source"], self._target)
+            doubtful = {item["file"] for item in state["problems"] if item["kind"] == "edge"}
             for entry in history:
-                if entry["event"] == "proposed" and entry["attempt"] in kept:
+                is_right = entry["event"] == "proposed" and doubtful.isdisjoint(entry["edited"])
+                if is_right and entry["attempt"] in kept:
                     self._knowledge.remember(path, entry["explanation"])
         snapshot = Snapshot(self._workspace_of(), state["files"])
         return {

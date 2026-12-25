@@ -69,7 +69,8 @@ export interface Finding {
 }
 
 export interface Problem {
-  kind: "error" | "behavior" | "obsolete";
+  /** `edge`: a method that the AI changed gives another result for an unusual value */
+  kind: "error" | "behavior" | "edge" | "obsolete";
   message: string;
   file: string;
   line: number;
@@ -89,7 +90,7 @@ export interface Assessment {
   warning: string;
 }
 
-export type Step = "assessing" | "baseline" | "verifying" | "fixing" | "finishing";
+export type Step = "assessing" | "baseline" | "verifying" | "probing" | "fixing" | "finishing";
 
 export interface HistoryEntry {
   attempt: number;

@@ -2,6 +2,8 @@
 // the types it declares, the files it depends on, its public API and its migration risks.
 // Files with a name that starts with @ are only there for their types and do not appear in the output.
 // It only parses and binds the code. It never runs it.
+// With the argument "changes", the projects are the two versions "before" and "after", and it prints the
+// methods that are different.
 
 using System.Text.Json;
 using Microsoft.CodeAnalysis;
@@ -10,7 +12,9 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 var projects = JsonSerializer.Deserialize<Dictionary<string, Dictionary<string, string>>>(
     File.ReadAllText("input.json"))!;
-var output = projects.ToDictionary(project => project.Key, project => ProjectAnalyzer.Analyze(project.Value));
+object output = args is ["changes"]
+    ? ChangedMethodFinder.Find(projects["before"], projects["after"])
+    : projects.ToDictionary(project => project.Key, project => ProjectAnalyzer.Analyze(project.Value));
 Console.WriteLine(JsonSerializer.Serialize(output, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
 
 public sealed record Risk(string Id, string Description, int Line);
@@ -26,7 +30,7 @@ public sealed record FileAnalysis(
 public static class ProjectAnalyzer
 {
     // System.Web and SqlClient are not here, so those names stay unresolved. The project's own types resolve.
-    private static readonly MetadataReference[] References =
+    public static readonly MetadataReference[] References =
         [.. ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!)
             .Split(Path.PathSeparator)
             .Where(path => Path.GetFileName(path) is var name && !name.StartsWith("Microsoft.CodeAnalysis"))

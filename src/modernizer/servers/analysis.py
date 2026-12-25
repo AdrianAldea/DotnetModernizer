@@ -14,7 +14,7 @@ from .dotnet import BUILD_FAILED, SandboxError, compiler_errors, dotnet
 
 server = MCPServer("modernizer-analysis")
 _ANALYZER = Path(__file__).parent / "analyzer"
-_ANALYZER_FILES = ("Analyzer.cs", "BreakingChanges.cs", "Analyzer.csproj")
+_ANALYZER_FILES = ("Analyzer.cs", "BreakingChanges.cs", "ChangedMethods.cs", "Analyzer.csproj")
 
 SQL_RISKS = {
     "identity": (r"\bIDENTITY\s*\(", "IDENTITY column"),
@@ -37,8 +37,12 @@ async def analyze_csharp(projects: dict[str, dict[str, str]], seconds: int = 60)
 
     A project is analyzed as a whole, because dependencies need the symbols of all its files.
     """
+    return await _analyzer(projects, "Analyzer.dll", seconds)
+
+
+async def _analyzer(projects: dict[str, dict[str, str]], program: str, seconds: int) -> Any:
     files = {name: (_ANALYZER / name).read_text("utf-8") for name in _ANALYZER_FILES}
-    code, output = await dotnet(files | {"input.json": json.dumps(projects)}, "Analyzer.dll", seconds)
+    code, output = await dotnet(files | {"input.json": json.dumps(projects)}, program, seconds)
     if code == BUILD_FAILED:
         raise SandboxError("The analyzer does not compile:\n" + "\n".join(compiler_errors(output)))
     if code != 0:
@@ -92,6 +96,15 @@ async def find_breaking_changes(
         for change in facts["breakingChanges"]
     ]
     return {"found": sorted(found, key=lambda change: (change["file"], change["line"], change["id"]))}
+
+
+@server.tool()
+async def changed_methods(before: dict[str, str], after: dict[str, str]) -> dict[str, Any]:
+    """Compare two versions of the same C# files. Returns {"methods": [...]} with the methods whose code differs.
+
+    See ChangedMethod in analyzer/ChangedMethods.cs for the fields.
+    """
+    return {"methods": await _analyzer({"before": before, "after": after}, "Analyzer.dll changes", 60)}
 
 
 @server.tool()

@@ -177,6 +177,15 @@ test("old versions have their real names, and equal findings are grouped", async
   expect(screen.getByText(/More digits \(since .NET Core 3.0\)/)).toBeTruthy();
 });
 
+test("other results in edge cases are not shown as a clean success", async () => {
+  const problem = { kind: "edge" as const, message: "T(0) before: -5 | now: -1", file: "A.cs", line: 3, code: "" };
+  const evidence = "It builds. But 1 changed method gave other results in edge cases.";
+  server = upgrade({ status: "finished", outcome: "upgraded", evidence, problems: [problem] });
+  render(<App />);
+  expect((await screen.findByText(evidence)).closest(".result")!.className).toBe("result");
+  expect(screen.getByText(/T\(0\) before: -5/)).toBeTruthy();
+});
+
 test("attempts show whether they were kept, undone or rejected", async () => {
   const problem = { kind: "behavior" as const, message: "before: a | now: b", file: "", line: 0, code: "" };
   const error = { kind: "error" as const, message: "; expected", file: "B.cs", line: 3, code: "CS1002" };

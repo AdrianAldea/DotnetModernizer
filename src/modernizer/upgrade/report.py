@@ -26,11 +26,23 @@ def evidence(state: dict) -> str:
         parts.append(_count(counts["tests"], "test"))
     if counts["lines"]:
         parts.append(f"{_count(counts['lines'], 'output line')} of {_count(counts['programs'], 'program')}")
-    if not parts:
-        return "It builds. Behavior was NOT compared, because there are no tests or checks."
-    if blocking(state["problems"]):
+    if blocking(state["problems"]) and parts:
         return f"It builds, but it behaves differently. Compared: {' and '.join(parts)}."
-    return f"It builds and behaves like the old version in {' and '.join(parts)}."
+    different = sum(item["kind"] == "edge" for item in state["problems"])
+    edges = _edge_evidence(state.get("edges") or {}, different)
+    if not parts:
+        return f"It builds. Behavior was NOT compared, because there are no tests or checks.{edges}"
+    return f"It builds and behaves like the old version in {' and '.join(parts)}.{edges}"
+
+
+def _edge_evidence(edges: dict, different: int) -> str:
+    """What calling the changed methods with edge cases has shown."""
+    if different:
+        return f" But {_count(different, 'changed method')} gave other results in edge cases."
+    if edges.get("cases"):
+        cases, methods = _count(edges["cases"], "edge case"), _count(edges["methods"], "changed method")
+        return f" So did {methods} in {cases}."
+    return ""
 
 
 def describe(values: dict) -> dict:
@@ -41,7 +53,10 @@ def describe(values: dict) -> dict:
     result["review"] = [note for index, note in enumerate(result["review"]) if note not in result["review"][:index]]
     result["evidence"] = evidence(values) if result["outcome"] else ""
     result["baseline_note"] = (values.get("baseline") or {}).get("note", "")
-    result["unstable"] = (values.get("baseline") or {}).get("unstable", [])
+    result["unstable"] = [
+        *(values.get("baseline") or {}).get("unstable", []),
+        *(values.get("edges") or {}).get("left_out", []),
+    ]
     result["failing_before"] = (values.get("baseline") or {}).get("failing", [])
     return result
 

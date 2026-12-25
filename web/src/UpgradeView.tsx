@@ -25,6 +25,8 @@ function activity(step: Step, attempt: number, run: UpgradeRun): string {
       return attempt
         ? `Building on ${target} and comparing again, after attempt ${attempt}…`
         : `Building on ${target} and comparing…`;
+    case "probing":
+      return `Calling the methods that attempt ${attempt} changed with edge cases, in both versions…`;
     case "fixing":
       return `Looking for a fix, attempt ${attempt}…`;
     case "finishing":
@@ -53,9 +55,12 @@ function Summary({ run, onDecide, onContinue }: Props) {
       return <Stopped error={run.error} onContinue={onContinue} />;
     case "rejected":
       return <p>You rejected this plan. Nothing was changed.</p>;
-    case "finished":
+    case "finished": {
+      // Tests and output are right, but a changed method is not. That needs a look before it counts as good.
+      const isDoubtful = run.problems.some((problem) => problem.kind === "edge");
+      const verdict = run.outcome !== "upgraded" ? " result-bad" : isDoubtful ? "" : " result-good";
       return (
-        <div className={run.outcome === "upgraded" ? "result result-good" : "result result-bad"}>
+        <div className={`result${verdict}`}>
           <p>
             <strong>{run.evidence}</strong>
           </p>
@@ -67,6 +72,7 @@ function Summary({ run, onDecide, onContinue }: Props) {
           )}
         </div>
       );
+    }
   }
 }
 
