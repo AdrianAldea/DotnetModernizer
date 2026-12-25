@@ -189,6 +189,37 @@ async def test_bad_proposals_are_refused_or_undone(tmp_path, sdks):
     assert "Helper.cs" in last["files"], "the model asked for this file"
 
 
+async def test_a_file_that_does_not_compile_does_not_cost_the_rest_of_the_fix(tmp_path, sdks):
+    sdks("8.0", "10.0")
+    project = write(
+        tmp_path / "app",
+        {
+            "App.csproj": CONSOLE.format(items=""),
+            "Program.cs": "double big = double.Parse(args[0]);\nConsole.WriteLine((int)big);\n",
+            "Helper.cs": HELPER,
+        },
+    )
+    fixed = ("Program.cs", "(int)big", "big <= int.MaxValue ? (int)big : int.MinValue")
+    broken = ("Helper.cs", '"ok";', '"ok"; static System.Security.Cryptography.MD5 hash = 1;')
+    misfit = ("Program.cs", "(int)small", "0")
+    fixer = Scripted(proposal(broken, misfit), proposal(fixed, broken))
+    state = await run_graph(tmp_path, project, fixer=fixer, checks=[{"project": "App.csproj", "args": ["1e12"]}])
+
+    events = [(entry["attempt"], entry["event"]) for entry in state["history"]]
+    assert events == [(1, "proposed"), (1, "undone"), (2, "proposed"), (2, "kept")]
+    assert state["history"][-1]["dropped"] == ["Helper.cs"]
+    assert state["history"][-1]["errors"][0]["code"] == "CS0029"
+    assert state["outcome"] == "upgraded"
+    assert "int.MinValue" in state["files"]["Program.cs"] and "Helper.cs" not in state["files"]
+    assert state["review"] == [], "the notes were about changes that are gone"
+
+    (earlier,) = fixer.requests[1]["history"]
+    assert earlier["edits"][0]["new"] == broken[2] and earlier["caused"][0]["code"] == "CS0029"
+    assert earlier["not_applied"] == ["Program.cs: `old` appears 0 times instead of once"]
+    assert "MD5 hash = 1" in earlier["caused"][0]["code_line"]
+    assert "(int)big" in fixer.requests[1]["known_breaking_changes_in_this_code"][0]["code_line"]
+
+
 def package(folder: Path, version: str) -> None:
     """A package that defines a constant, so that a program can show which version it got."""
     name = "Microsoft.Extensions.Acme"

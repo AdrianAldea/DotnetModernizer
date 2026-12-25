@@ -97,7 +97,12 @@ export interface HistoryEntry {
   explanation?: string;
   edited?: string[];
   reasons?: string[];
+  /** Why single edits or packages were not used, while the rest was tried */
+  skipped?: string[];
   problems?: Problem[];
+  /** Files whose change was undone because of `errors`, while the rest of the attempt was kept */
+  dropped?: string[];
+  errors?: Problem[];
 }
 
 export interface ChangedFile {

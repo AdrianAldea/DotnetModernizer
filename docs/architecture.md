@@ -50,7 +50,8 @@ flowchart TD
 
 - **The old version is the specification.** Its test results, program output and HTTP responses are recorded before anything changes. It runs twice, so that values which change every time, such as timestamps, are not compared. The version number of .NET itself is ignored too.
 - **Known breaking changes** come from Roslyn rules in `BreakingChanges.cs`. They cover changes that still compile, because the compiler reports the others. Notes in `knowledge/upgrade/` explain each one, with the version that introduced it.
-- **A fix must improve the result.** If a change makes it worse, it is undone and the model is told why. Building counts most, then the number of differences, then obsolete APIs.
+- **A fix must improve the result.** If a change makes it worse, it is undone, and the model sees its edits together with what they caused. Building counts most, then the number of differences, then obsolete APIs.
+- **One bad edit does not cost the good ones.** If only some of the changed files do not compile, the change is tried once more without them ([ADR 17](adr/0017-keep-the-part-of-a-fix-that-builds.md)).
 - **The model works with limits.** It can read files, replace exact text in source files and choose an existing version of a package that is already used. It cannot change project files, hide warnings, or touch tests that compile.
 
 ### .NET Framework

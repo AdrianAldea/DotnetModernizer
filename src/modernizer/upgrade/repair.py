@@ -10,6 +10,7 @@ from pathlib import PurePosixPath
 from ..knowledge import KnowledgeBase
 from ..policy import redact
 from . import rules
+from .compare import blocking
 from .fixer import Fixer, PackageChange, Proposal
 from .legacy import Lookup
 from .workspace import SOURCE_SUFFIXES, Snapshot
@@ -26,17 +27,19 @@ async def ask_for_fix(
     fixer: Fixer, knowledge: KnowledgeBase, snapshot: Snapshot, state: dict, attempt: int
 ) -> tuple[Proposal, dict]:
     """Return the proposal and the usage. The model may ask for more files a few times before it decides."""
-    assessment, problems = state["assessment"], state["problems"]
+    assessment = state["assessment"]
+    # Obsolete APIs can wait. Together with a real defect, small models mix the two up and break both.
+    problems = blocking(state["problems"]) or state["problems"]
     request = {
         "upgrade": rules.describe_path(assessment["source"], assessment["target"]),
         "attempt": attempt,
-        "problems": problems[:30],
-        "known_breaking_changes_in_this_code": assessment["findings"][:50],
+        "problems": with_code(problems[:30], snapshot),
+        "known_breaking_changes_in_this_code": _findings(assessment["findings"][:50], snapshot),
         "notes": _notes(knowledge, problems, assessment["findings"], assessment["oldest"]),
         "files": {},
         "other_files": [path for path in sorted(snapshot.paths) if PurePosixPath(path).suffix in SOURCE_SUFFIXES][:500],
         "packages": sorted({f"{item.id} {item.version}" for item in rules.packages(snapshot.texts(rules.is_msbuild))}),
-        "history": [entry for entry in state.get("history", []) if entry["attempt"] > 0],
+        "history": earlier_attempts(state.get("history", [])),
     }
     shown, usage, reads = _files_to_show(problems, assessment["findings"], snapshot.paths), {}, 0
     while True:
@@ -46,6 +49,63 @@ async def ask_for_fix(
         if proposal.edits or proposal.packages or not wanted or reads == MAX_READS:
             return proposal, usage
         shown, reads = [*wanted, *shown], reads + 1
+
+
+def with_code(items: list[dict], snapshot: Snapshot) -> list[dict]:
+    """Add the text of the line that each problem or finding names, because models count lines badly."""
+    result = []
+    for item in items:
+        lines = snapshot.read(item["file"]).splitlines() if item["file"] in snapshot.paths else []
+        code = "".join(lines[item["line"] - 1 : item["line"]]).strip() if item["line"] else ""
+        result.append(item | ({"code_line": redact(code)} if code else {}))
+    return result
+
+
+def _findings(findings: list[dict], snapshot: Snapshot) -> list[dict]:
+    """The scan ran before the first fix, so its line numbers belong to the original text."""
+    result = []
+    for item in with_code(findings, Snapshot(snapshot.workspace)):
+        current = redact(snapshot.read(item["file"])) if item["file"] in snapshot.paths else ""
+        is_changed = item.get("code_line", "") not in current
+        result.append(item | ({"note": "This line was changed since"} if is_changed else {}))
+    return result
+
+
+def repeated(proposal: Proposal, history: list[dict]) -> str:
+    """The reason against a proposal that already failed in this form, or an empty text."""
+    edits = [edit.model_dump() for edit in proposal.edits]
+    for entry in earlier_attempts(history):
+        if edits and not proposal.packages and entry["result"] != "kept" and edits == entry.get("edits"):
+            return f"These are the same edits as in attempt {entry['attempt']}, which failed"
+    return ""
+
+
+def earlier_attempts(history: list[dict]) -> list[dict]:
+    """What became of each attempt. Edits that are not in the files any more are shown, so that they can be corrected.
+
+    Without them, the line numbers of the errors point into text that the model never sees.
+    """
+    results = {entry["attempt"]: entry for entry in history if entry["event"] in ("kept", "undone")}
+    attempts = []
+    for entry in history:
+        if entry["event"] not in ("proposed", "rejected"):
+            continue
+        result, edits = results.get(entry["attempt"], {}), entry.get("edits", [])
+        shown = {"attempt": entry["attempt"], "explanation": entry["explanation"]}
+        if entry["reasons"]:
+            shown |= {"result": "rejected, no edit is in the files", "reasons": entry["reasons"], "edits": edits}
+        elif result.get("event") == "undone":
+            shown |= {"result": "undone, no edit is in the files", "edits": edits, "caused": result["problems"][:10]}
+        elif dropped := result.get("dropped"):
+            undone = [edit for edit in edits if PurePosixPath(edit["file"]).as_posix() in dropped]
+            shown |= {"result": f"kept, but undone in {', '.join(dropped)}", "undone_edits": undone}
+            shown["caused"] = result["errors"][:10]
+        else:
+            shown["result"] = "kept"
+        if entry.get("skipped"):
+            shown["not_applied"] = entry["skipped"]
+        attempts.append(shown)
+    return attempts
 
 
 async def change_packages(proposal: Proposal, snapshot: Snapshot, lookup: Lookup) -> tuple[dict[str, str], list[str]]:
