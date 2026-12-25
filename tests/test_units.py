@@ -355,6 +355,39 @@ async def test_a_prompt_that_ollama_refuses_as_too_long_is_an_unusable_answer():
     assert raised.value.usage.calls == 1
 
 
+class Thinking(FakeModel):
+    """A local model that is cut off with this content. `second` answers when thinking is turned off."""
+
+    def __init__(self, second, content="", reasoning=None):
+        super().__init__(None, 1000, done_reason="length")
+        self.reply["raw"].content = content
+        self.second, self.reasoning = second, reasoning
+
+    def model_copy(self, update):
+        assert update == {"reasoning": False}
+        return self.second
+
+
+async def test_a_local_model_that_only_thinks_answers_again_without_thinking():
+    request = {"unit": {"kind": "sql"}}
+    model = Thinking(FakeModel(Candidate(code="SELECT 1;"), 1000))
+    candidate, usage = await LiveGenerator(model, "Orders").migrate(request)
+    assert candidate.code == "SELECT 1;"
+    assert (usage.calls, usage.input_tokens, usage.output_tokens) == (2, 200, 40), "both calls count"
+
+
+@pytest.mark.parametrize(
+    ("options", "calls"),
+    [({}, 2), ({"content": '{"code": "SEL'}, 1), ({"reasoning": False}, 1)],
+    ids=["the second answer is cut off too", "it was already answering", "thinking is off"],
+)
+async def test_an_answer_that_stays_cut_off_is_an_error(options, calls):
+    model = Thinking(FakeModel(None, 1000, done_reason="length"), **options)
+    with pytest.raises(AnswerError, match="cut off at its length limit") as raised:
+        await LiveGenerator(model, "Orders").migrate({"unit": {"kind": "sql"}})
+    assert raised.value.usage.calls == calls
+
+
 @pytest.mark.parametrize("file", ["a.sql", "A.cs"])
 async def test_a_project_in_one_language_gets_a_plan(tmp_path, file):
     class Tools:

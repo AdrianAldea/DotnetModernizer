@@ -83,8 +83,33 @@ class ReplayGenerator:
 OLLAMA_CONTEXT = 16_384
 
 
+class _OnlyThoughtsError(AnswerError):
+    """The model reached its length limit while it was still thinking, so there is no answer at all."""
+
+
 async def ask(model, schema: type[BaseModel], system: str, request: str) -> tuple:
-    """Return (answer in the form of `schema`, usage), or raise AnswerError if there is no complete answer."""
+    """Return (answer in the form of `schema`, usage), or raise AnswerError if there is no complete answer.
+
+    A local model that thinks can use up the whole length limit before it starts to answer. Then it is asked
+    once more to answer without thinking.
+    """
+    try:
+        return await _ask_once(model, schema, system, request)
+    except _OnlyThoughtsError as error:
+        first = error.usage
+    try:
+        answer, second = await _ask_once(model.model_copy(update={"reasoning": False}), schema, system, request)
+    except AnswerError as error:
+        error.usage = _sum(first, error.usage)
+        raise
+    return answer, _sum(first, second)
+
+
+def _sum(first: Usage, second: Usage) -> Usage:
+    return Usage(**{name: getattr(first, name) + getattr(second, name) for name in Usage.model_fields})
+
+
+async def _ask_once(model, schema: type[BaseModel], system: str, request: str) -> tuple:
     context = getattr(model, "num_ctx", None)  # only Ollama models have it
     too_long = AnswerError(
         f"The prompt and the answer did not fit in the context of {context} tokens. "
@@ -109,12 +134,17 @@ async def ask(model, schema: type[BaseModel], system: str, request: str) -> tupl
         input_tokens=tokens.get("input_tokens", 0),
         output_tokens=tokens.get("output_tokens", 0),
     )
+    # Ollama reports "done_reason", Anthropic "stop_reason" and OpenAI "finish_reason".
+    reasons = {raw.response_metadata.get(key) for key in ("done_reason", "stop_reason", "finish_reason")}
+    is_cut_off = bool(reasons & {"length", "max_tokens"})
+    # Only Ollama models have `reasoning`. False means that thinking is off already.
+    can_think = getattr(model, "reasoning", False) is not False
+    if is_cut_off and can_think and not raw.content:  # Ollama leaves the thoughts out of the content
+        raise _OnlyThoughtsError("The model reached its length limit while it was still thinking", usage)
     if context and usage.input_tokens + usage.output_tokens >= context:
         too_long.usage = usage
         raise too_long
-    # Ollama reports "done_reason", Anthropic "stop_reason" and OpenAI "finish_reason".
-    reasons = {raw.response_metadata.get(key) for key in ("done_reason", "stop_reason", "finish_reason")}
-    if reasons & {"length", "max_tokens"}:
+    if is_cut_off:
         raise AnswerError("The model's answer was cut off at its length limit", usage)
     if answer["parsed"] is None:
         raise AnswerError("The model's answer was not the requested JSON", usage)

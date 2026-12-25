@@ -170,6 +170,7 @@ uv run modernizer run samples/legacy-orders --model ollama:qwen2.5-coder:7b
 - In the web app, choose the model under **AI model**. It is used for new runs, also after a restart. Only models that are stored in your Ollama are offered; for a hosted model, start `serve` with `--model`.
 - The name after `ollama:` is any model that `ollama list` shows. Pick the largest one that fits in your GPU memory. `upgrade` and `eval` accept it too.
 - The tool asks for a context of 16,384 tokens, because Ollama's default is often 4,096 and too small for these prompts. Set `OLLAMA_CONTEXT_LENGTH` to change it. A larger context needs more memory. Upgrades send more code than rewrites, so they may need it.
+- Some models think before they answer. If the thoughts use up the length limit of an answer, the tool asks once more without thinking. The report counts both calls.
 - **Ollama on Windows, this tool in WSL:** if `curl http://localhost:11434/api/version` fails in WSL, put `networkingMode=mirrored` under `[wsl2]` in `%USERPROFILE%\.wslconfig` and run `wsl --shutdown`, or install Ollama inside WSL. For an Ollama on another address, set `OLLAMA_HOST`.
 
 The report of a live run also lists the model calls, tokens and model seconds.
@@ -179,7 +180,15 @@ The report of a live run also lists the model calls, tokens and model seconds.
 - **Upgrades without AI:** tested on [73 real sample projects](docs/real-projects.md). 63 could be built in the test environment. All 63 were upgraded to .NET 10, and 46 of them were compared, with identical output.
 - **.NET Framework:** 450 old project files from Microsoft's samples were converted. [363 of the 442 that could be tried](docs/real-projects.md#net-framework-projects) build again, and the other 79 need parts of Windows that the test environment did not have. One real library, ServiceStack.Text from 2016, was moved from .NET Framework 4.0 to .NET 10 with a two-line fix. The comparison found that its JSON changes.
 - **Breaking changes:** the notes that guide the model are [tested](tests/test_claims.py) on .NET Core 2.1 and 3.1, .NET 5 to 11, and Mono.
-- **AI fixes in upgrades: one small case with a small local model.** On `samples/net6-bookings`, `qwen3:8b` fixed the one behavior change on the way to .NET 10, in all three runs. Each run took 7.7 minutes, because the first three of four answers were cut off at the length limit. The model works with temperature 0, so the three runs show that the result repeats. They say nothing about other projects, and they were made before [ADR 17](docs/adr/0017-keep-the-part-of-a-fix-that-builds.md) changed how fixes are handled.
+- **AI fixes in upgrades: three small projects with two local models**, from .NET 6 to .NET 10, with up to five attempts:
+
+| Project | `qwen3:8b` | `devstral:24b` |
+|---|---|---|
+| `samples/net6-bookings` | same behavior, 1 attempt, 47 s | same behavior, 1 attempt, 17 s |
+| `samples/net6-warehouse` | same behavior, 5 attempts, 2.3 min | behaves differently, 5 attempts |
+| LibraryDesk, a console program that is not in this repository | same behavior, 5 attempts, 5 min | behaves differently, 5 attempts |
+
+  "Same behavior" means equal output and test results, and no obsolete API left. The times are model time (Ollama 0.40, AMD RX 7900 XT with 20 GB). Each run was repeated once with an identical result, because the temperature is 0, so these are six results and not twelve. The workflow was improved while looking at two of the three projects, and all three were made to contain known breaking changes, so expect less on your own code. Equal output is also not proof: in `net6-bookings`, `qwen3:8b` returned -1 where .NET 6 gave the smallest integer, and no test noticed. Review every change.
 - **AI rewrites: five runs with the same model.** Three on `samples/legacy-payroll` passed 3, 2 and 3 of 6 files, in 7 to 17 minutes. Two on `samples/legacy-orders` were made before:
 
 | `qwen3:8b` on Ollama 0.40, up to 3 attempts per file | Run 1 | Run 2 |

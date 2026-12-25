@@ -39,4 +39,4 @@ Read `docs/architecture.md` before changing the workflow and `docs/roadmap.md` b
 - Record design decisions in `docs/adr/`, and update the roadmap when an item is done.
 
 ## Current state
-Both workflows, the web app and the benchmark work. Both workflows were tried with one live model, a small local one, on small samples only (see the README). See the open items in `docs/roadmap.md`.
+Both workflows, the web app and the benchmark work. Both workflows were tried with local models, on small samples only (see the README). See the open items in `docs/roadmap.md`.
