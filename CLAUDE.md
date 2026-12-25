@@ -32,11 +32,11 @@ Read `docs/architecture.md` before changing the workflow and `docs/roadmap.md` b
 - Never run a live model with `--sandbox local` unless asked.
 - Never loosen the container options in `servers/sandbox.py`. Add an attack to `tests/test_sandbox.py` for every new protection.
 - Errors meant for the user must extend the MCP SDK's `ToolError`. It hides the message of other exceptions.
-- `samples/*/replay` and `evals/cases/*/replay` contain wrong answers on purpose. Do not fix them.
+- The `replay` folders in `samples/` and `evals/cases/` contain wrong answers on purpose. Do not fix them, and do not fix the problems in `samples/edge-cases`.
 - Evaluation checks must not explain the trap in their error messages. A model would get the answer for free.
 - Do not add notes about the undocumented evaluation traps to `knowledge/`. They measure what the model does alone.
 - Never quote results from recorded answers as model quality.
 - Record design decisions in `docs/adr/`, and update the roadmap when an item is done.
 
 ## Current state
-Both workflows, the web app and the benchmark work. Only rewrites were tried with a live model, a local one, before the workflows were combined (see the README). See the open items in `docs/roadmap.md`.
+Both workflows, the web app and the benchmark work. Both workflows were tried with one live model, a small local one, on small samples only (see the README). See the open items in `docs/roadmap.md`.

@@ -1,0 +1,34 @@
+namespace Payroll;
+
+public sealed record PayrollOptions(decimal MaximumGrossPay);
+
+public interface ICurrentUser
+{
+    string? Name { get; }
+}
+
+public sealed class PayrollService(
+    ITimesheetRepository repository,
+    PayCalculator calculator,
+    ICurrentUser currentUser,
+    PayrollOptions options)
+{
+    public async Task<decimal> ApproveAsync(
+        string fullName, Timesheet timesheet, CancellationToken cancellationToken = default)
+    {
+        var employee = await repository.FindEmployeeAsync(fullName, cancellationToken)
+            ?? throw new ApplicationException($"Unknown employee {fullName}");
+
+        var gross = calculator.CalculateGross(timesheet, employee);
+        if (gross > options.MaximumGrossPay)
+        {
+            throw new ApplicationException("Gross pay is above the limit");
+        }
+
+        timesheet.EmployeeId = employee.EmployeeId;
+        timesheet.GrossPay = gross;
+        timesheet.ApprovedBy = currentUser.Name;
+        await repository.SaveGrossPayAsync(timesheet, cancellationToken);
+        return gross;
+    }
+}

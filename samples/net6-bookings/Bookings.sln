@@ -1,0 +1,28 @@
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Bookings", "src\Bookings\Bookings.csproj", "{A3888CAA-08E0-5F79-A887-3133CA1EEED1}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Bookings.Cli", "src\Bookings.Cli\Bookings.Cli.csproj", "{35F2458B-1954-5891-8449-EB25270EC35C}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Bookings.Tests", "tests\Bookings.Tests\Bookings.Tests.csproj", "{AC24AF0D-2A0B-5EEC-9E6E-8C9FD52F3DA6}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{A3888CAA-08E0-5F79-A887-3133CA1EEED1}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{A3888CAA-08E0-5F79-A887-3133CA1EEED1}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{A3888CAA-08E0-5F79-A887-3133CA1EEED1}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{A3888CAA-08E0-5F79-A887-3133CA1EEED1}.Release|Any CPU.Build.0 = Release|Any CPU
+		{35F2458B-1954-5891-8449-EB25270EC35C}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{35F2458B-1954-5891-8449-EB25270EC35C}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{35F2458B-1954-5891-8449-EB25270EC35C}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{35F2458B-1954-5891-8449-EB25270EC35C}.Release|Any CPU.Build.0 = Release|Any CPU
+		{AC24AF0D-2A0B-5EEC-9E6E-8C9FD52F3DA6}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{AC24AF0D-2A0B-5EEC-9E6E-8C9FD52F3DA6}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{AC24AF0D-2A0B-5EEC-9E6E-8C9FD52F3DA6}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{AC24AF0D-2A0B-5EEC-9E6E-8C9FD52F3DA6}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+EndGlobal

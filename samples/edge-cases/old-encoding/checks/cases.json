@@ -1,0 +1,4 @@
+{
+  "call": "Labels.Street",
+  "cases": [{ "name": "text with a special letter" }]
+}

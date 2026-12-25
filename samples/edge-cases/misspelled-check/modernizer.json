@@ -1,0 +1,9 @@
+{
+  "name": "misspelled-check",
+  "root_namespace": "Misspelled",
+  "csharp_dir": "src",
+  "sql_dir": "sql",
+  "behavior_checks": {
+    "TaxCalculater.cs": { "harness": "checks/Harness.cs", "cases": "checks/cases.json", "legacy_files": ["TaxCalculator.cs"] }
+  }
+}

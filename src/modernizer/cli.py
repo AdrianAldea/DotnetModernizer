@@ -111,7 +111,8 @@ def _print_upgrade_result(run: dict, settings: Settings, report: Path) -> None:
     print(f"Report: {report}")
     if run["outcome"] != "baseline_failed":
         # One command per line and quoted paths, so that they work in PowerShell and in folders with spaces.
-        print(f'To use it:\n  cd "{settings.project}"\n  git switch -c upgrade')
+        title = "To use it:" if run["outcome"] == "upgraded" else "To finish it by hand:"
+        print(f'{title}\n  cd "{settings.project}"\n  git switch -c upgrade')
         print(f'  git apply "{settings.out / "upgrade.patch"}"')
 
 

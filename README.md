@@ -106,6 +106,8 @@ The model can also run on your own PC, see [local models](#local-models-with-oll
 }
 ```
 
+`samples/net6-bookings` has unit tests and no recorded answers. .NET 8 changes nothing there. On .NET 10, one test fails, and the report names it.
+
 **If nothing can be compared, the report says that the result only compiles.** Programs run without network, so checks that need a database or another service cannot work.
 
 ### .NET Framework
@@ -149,6 +151,8 @@ export SANDBOX_DATABASE_URL=postgresql://postgres:postgres@localhost:5433/postgr
 uv run modernizer run samples/legacy-orders
 ```
 
+Two more samples work the same way: `samples/legacy-payroll` has other traps, and [`samples/edge-cases`](samples/edge-cases/README.md) shows how the tool reacts to problems.
+
 Each file is rewritten, compiled and compared with the output of the legacy code. You only list the [inputs](docs/architecture.md#behavior-checks); the expected values come from the legacy code, and you get them as xUnit tests. SQL runs on a real PostgreSQL. `modernizer init <folder>` prepares your own project. See the [architecture](docs/architecture.md) for details and limits.
 
 `modernizer eval` measures how well a model handles 24 small rewrites with known traps. See [evals](evals/README.md).
@@ -175,8 +179,8 @@ The report of a live run also lists the model calls, tokens and model seconds.
 - **Upgrades without AI:** tested on [73 real sample projects](docs/real-projects.md). 63 could be built in the test environment. All 63 were upgraded to .NET 10, and 46 of them were compared, with identical output.
 - **.NET Framework:** 450 old project files from Microsoft's samples were converted. [363 of the 442 that could be tried](docs/real-projects.md#net-framework-projects) build again, and the other 79 need parts of Windows that the test environment did not have. One real library, ServiceStack.Text from 2016, was moved from .NET Framework 4.0 to .NET 10 with a two-line fix. The comparison found that its JSON changes.
 - **Breaking changes:** the notes that guide the model are [tested](tests/test_claims.py) on .NET Core 2.1 and 3.1, .NET 5 to 11, and Mono.
-- **AI fixes in upgrades: not measured yet.** They were tested with recorded answers only.
-- **AI rewrites: two first runs with a small local model**, on `samples/legacy-orders`:
+- **AI fixes in upgrades: one small case with a small local model.** On `samples/net6-bookings`, `qwen3:8b` fixed the one behavior change on the way to .NET 10, in all three runs. Each run took 7.7 minutes, because the first three of four answers were cut off at the length limit. The model works with temperature 0, so the three runs show that the result repeats. They say nothing about other projects, and they were made before [ADR 17](docs/adr/0017-keep-the-part-of-a-fix-that-builds.md) changed how fixes are handled.
+- **AI rewrites: five runs with the same model.** Three on `samples/legacy-payroll` passed 3, 2 and 3 of 6 files, in 7 to 17 minutes. Two on `samples/legacy-orders` were made before:
 
 | `qwen3:8b` on Ollama 0.40, up to 3 attempts per file | Run 1 | Run 2 |
 |---|---|---|
@@ -185,7 +189,9 @@ The report of a live run also lists the model calls, tokens and model seconds.
 | Input / output tokens | 18,277 / 187,686 | 15,876 / 18,284 |
 | Duration | 58.6 min | 6.2 min |
 
-Two runs on one small sample do not measure the model. They used an earlier version of this tool, with other prompts and without a limit for the length of an answer, which probably explains the tokens of run 1. The durations are not reliable, because another program used Ollama at the same time (Windows 11, AMD RX 7900 XT with 20 GB).
+In the payroll runs, all nine attempts at `TimesheetRepository.cs` failed because the model used a type of the PostgreSQL driver, which the sandbox does not have. A note in `knowledge/` named that type and was corrected afterwards; this has not been measured again.
+
+A few runs on small samples do not measure the model. The two runs in the table used an earlier version of this tool, with other prompts and without a limit for the length of an answer, which probably explains the tokens of run 1. The durations are not reliable, because another program used Ollama at the same time (Windows 11, AMD RX 7900 XT with 20 GB).
 
 ## Commands
 
