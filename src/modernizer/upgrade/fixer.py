@@ -70,14 +70,22 @@ class RecordedFixer:
         return Proposal.model_validate_json(path.read_text("utf-8")), Usage()
 
 
+_TEMPERATURE_AFTER_REPEAT = 0.7
+
+
 class LiveFixer:
     def __init__(self, model, source: float, target: int) -> None:
         self._model = model
         self._system = SYSTEM.format(source=label(source), target=label(target))
 
     async def propose(self, request: dict) -> tuple[Proposal, Usage]:
+        repeats, model = request["repeats"], self._model
+        if repeats and getattr(model, "num_ctx", None):  # only Ollama models, which run at temperature 0
+            # Almost the same question gets the same answer again. The seed keeps the run repeatable.
+            model = model.model_copy(update={"temperature": _TEMPERATURE_AFTER_REPEAT, "seed": repeats})
+        question = {name: value for name, value in request.items() if name != "repeats"}
         try:
-            return await ask(self._model, Proposal, self._system, json.dumps(request, indent=1))
+            return await ask(model, Proposal, self._system, json.dumps(question, indent=1))
         except AnswerError as error:  # it becomes an empty proposal, which costs one attempt
             return Proposal(explanation=str(error), read=[], edits=[], packages=[]), error.usage
 
@@ -135,6 +143,7 @@ class Applied:
     files: dict[str, str] = field(default_factory=dict)  # the changed files with their full new text
     rejected: list[str] = field(default_factory=list)  # not allowed, so nothing of the proposal is used
     skipped: list[str] = field(default_factory=list)  # edits that do not fit the file, which is left as it is
+    present: list[str] = field(default_factory=list)  # edits that an earlier attempt already made
     review: list[dict] = field(default_factory=list)  # accepted, but a person should look at it
 
 
@@ -152,6 +161,9 @@ def guard(proposal: Proposal, read, known: set[str], test_files: set[str], broke
         if reason := _why_forbidden(file, file in test_files and file not in broken):
             result.rejected.append(f"{file}: {reason}")
             continue
+        if _is_present(edit, before):
+            result.present.append(f"{file}: This change is already in the file. What is still wrong has another cause")
+            continue
         if reason := _why_misfit(edit, exists, before):
             misfits.setdefault(file, f"{file}: {reason}")
             continue
@@ -164,6 +176,7 @@ def guard(proposal: Proposal, read, known: set[str], test_files: set[str], broke
     if result.rejected:
         return Applied(rejected=result.rejected)
     result.skipped = list(misfits.values())
+    result.present = list(dict.fromkeys(result.present))
     result.files = {file: text for file, text in result.files.items() if file not in misfits}
     result.review = [note for note in result.review if note["file"] not in misfits]
     return result
@@ -178,6 +191,13 @@ def _why_forbidden(file: str, is_protected: bool) -> str:
     if not _is_source(file):
         return "Only source files inside the solution may be edited"
     return "This is a test. Tests may only be edited when they do not compile" if is_protected else ""
+
+
+def _is_present(edit: Edit, before: str) -> bool:
+    """Is this edit in the file already? `old` can be a part of `new`, so it may only be left inside of `new`."""
+    old, new = _unix(edit.old), _unix(edit.new)
+    is_telling = len(new.strip()) >= 10  # a text such as "}" is in every file
+    return bool(old) and old != new and is_telling and new in before and old not in before.replace(new, "")
 
 
 def _why_misfit(edit: Edit, exists: bool, before: str) -> str:
