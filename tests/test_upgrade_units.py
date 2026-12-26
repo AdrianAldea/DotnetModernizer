@@ -764,6 +764,44 @@ def test_an_answer_that_already_failed_is_not_tried_again():
     assert not repeated(again.model_copy(update={"edits": []}), [*history, undone])
 
 
+@pytest.mark.parametrize("first", ["the failed edit", "an edit without a change"])
+async def test_an_answer_that_cannot_help_is_asked_for_again(tmp_path, first):
+    def answer(old, new):
+        return Proposal(explanation="", read=[], edits=[Edit(file="A.cs", old=old, new=new)], packages=[])
+
+    class Fixer:
+        def __init__(self, *answers):
+            self.answers, self.requests = list(answers), []
+
+        async def propose(self, request, source):
+            self.requests.append(request)
+            return self.answers.pop(0), Usage(input_tokens=10)
+
+    (tmp_path / "app").mkdir()
+    (tmp_path / "app/A.cs").write_text("int x;")
+    snapshot = Snapshot(Workspace.create(tmp_path / "app", tmp_path / "work"))
+    failed, other = answer("int", "failed"), answer("int", "long")
+    history = [
+        {"attempt": 1, "event": "proposed", "explanation": "", "edits": [failed.edits[0].model_dump()], "reasons": []},
+        {"attempt": 1, "event": "undone", "problems": [problem("the reason")]},
+    ]
+    assessment = {"source": 6, "oldest": 6, "target": 10, "findings": []}
+    state = {"assessment": assessment, "history": history}
+    arguments = (KnowledgeBase(None, None), snapshot, state, 2, [problem("p")], [])
+
+    fixer = Fixer(failed if first == "the failed edit" else answer("int", "int"), other)
+    proposal, usage = await ask_for_fix(fixer, *arguments)
+    question, again = fixer.requests
+    assert proposal == other and usage["input_tokens"] == 20
+    assert "failed" in str(question["history"][0]["edits"]) and question["repeats"] == 0
+    assert again["history"][0]["edits"] == [] and "the reason" in str(again["history"][0]["caused"])
+    assert again["repeats"] == 1 and "Find another cause" in again["history"][1]["result"]
+    assert len(state["history"]) == 2
+
+    helpful = Fixer(other)
+    assert (await ask_for_fix(helpful, *arguments))[0] == other and len(helpful.requests) == 1
+
+
 def test_problems_come_with_their_line(tmp_path):
     (tmp_path / "app").mkdir()
     (tmp_path / "app/A.cs").write_text("class A\n{\n    int x;\n}\n")

@@ -32,10 +32,36 @@ async def ask_for_fix(
     problems: list[dict],
     findings: list[dict],
 ) -> tuple[Proposal, dict]:
-    """Return the proposal and the usage. The model may ask for more files a few times before it decides.
+    """Return the proposal and the usage. An answer that cannot help is asked for once more within the attempt.
 
     `problems` are the ones to solve now, and `findings` are the known breaking changes that are in the code now.
     """
+    history = state.get("history", [])
+    proposal, usage = await _ask(fixer, knowledge, snapshot, state, attempt, problems, findings)
+    if not (reason := repeated(proposal, history) or _why_empty(proposal)):
+        return proposal, usage
+    # The second question leaves out all earlier edits, because models tend to copy what they see.
+    useless = {"attempt": attempt, "event": "rejected", "explanation": proposal.explanation, "reasons": [reason]}
+    history = [entry | {"edits": []} for entry in history] + [useless | {"repeated": True}]
+    proposal, again = await _ask(fixer, knowledge, snapshot, state | {"history": history}, attempt, problems, findings)
+    return proposal, add_usage(usage, again)
+
+
+def _why_empty(proposal: Proposal) -> str:
+    is_empty = proposal.edits and not proposal.packages and all(edit.old == edit.new for edit in proposal.edits)
+    return "The edits change nothing, because `old` and `new` are the same" if is_empty else ""
+
+
+async def _ask(
+    fixer: Fixer,
+    knowledge: KnowledgeBase,
+    snapshot: Snapshot,
+    state: dict,
+    attempt: int,
+    problems: list[dict],
+    findings: list[dict],
+) -> tuple[Proposal, dict]:
+    """The model may ask for more files a few times before it decides."""
     assessment = state["assessment"]
     edge_files = list(dict.fromkeys(item["file"] for item in edge_cases(problems)))
     # These breaking changes are gone from the code, but their notes say how to replace them completely.
