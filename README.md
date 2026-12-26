@@ -207,18 +207,15 @@ The report of a live run also lists the model calls, tokens and model seconds.
 
   Runs 3 and 5 of `net6-bookings` made the same edits, so they count as one result. They needed five attempts and no extra one. Runs 2 and 3 of `net6-warehouse` used the two extra attempts without success: the model did not know the name of the JSON option that allows NaN. A note in `knowledge/` names it since then. That solved NaN and Infinity in run 5, but in run 4 the model declared a variable twice and could not correct it, because its edits matched two places. The tool now names the lines of both places. This has not been measured. The note was written after looking at this sample, so expect less on your own code.
 
-- **AI rewrites: five runs with `qwen3:8b`.** Three on `samples/legacy-payroll` passed 3, 2 and 3 of 6 files, in 7 to 17 minutes. Two on `samples/legacy-orders` were made before:
+- **AI rewrites: two samples with two local models**, with up to three attempts per file:
 
-| `qwen3:8b` on Ollama 0.40, up to 3 attempts per file | Run 1 | Run 2 |
+| Files passed | `qwen3:8b` | `devstral:24b` |
 |---|---|---|
-| Files passed | 3 of 6 | 4 of 6 |
-| Passed on the first attempt | 2 | 2 |
-| Input / output tokens | 18,277 / 187,686 | 15,876 / 18,284 |
-| Duration | 58.6 min | 6.2 min |
+| `samples/legacy-payroll`, before [ADR 21](docs/adr/0021-ask-again-for-repeated-code.md) | 3 of 6, twice | 1 of 6, twice |
+| `samples/legacy-payroll` | 3 of 6, twice | 5 of 6, twice |
+| `samples/legacy-orders` | 4 of 6 | 5 of 6 |
 
-In the payroll runs, all nine attempts at `TimesheetRepository.cs` failed because the model used a type of the PostgreSQL driver, which the sandbox does not have. A note in `knowledge/` named that type and was corrected afterwards; this has not been measured again.
-
-A few runs on small samples do not measure the model. The two runs in the table used an earlier version of this tool, with other prompts and without a limit for the length of an answer, which probably explains the tokens of run 1. The durations are not reliable, because another program used Ollama at the same time (Windows 11, AMD RX 7900 XT with 20 GB).
+  A run took 10 to 17 minutes with `qwen3:8b` and 3 to 4 minutes with `devstral:24b`, while a game used the same graphics card (Ollama 0.40, AMD RX 7900 XT with 20 GB). Every file that failed was rejected and named in the report. "Passed" does not always mean that behavior was compared: for some files, compiling was the only check. The tool was improved while looking at the payroll sample, and these are only a few runs, so expect less on your own code.
 
 ## Commands
 

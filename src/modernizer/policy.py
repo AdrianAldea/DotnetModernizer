@@ -16,6 +16,8 @@ _CSHARP = {
         "Uses a process, network or native API that needs human review"
     ),
 }
+# The end of a text, a plus and the start of the next one. A long statement is often split like this, which is safe.
+_BETWEEN_TEXTS = re.compile(r'"\s*\+\s*@?"')
 _SQL = {
     r"^\s*GO\s*$": "Contains the GO batch separator",
     r"\b(NVARCHAR|GETDATE|ISNULL|DATEADD)\b": "Contains T-SQL syntax",
@@ -30,6 +32,7 @@ def violations(kind: str, code: str) -> list[str]:
         return ["The file is empty"]
     if kind == "csharp":
         code = re.sub(r"(?<!:)//[^\n]*|/\*.*?\*/", " ", code, flags=re.DOTALL)
+        code = _BETWEEN_TEXTS.sub("", code)
         rules, flags = _CSHARP, re.MULTILINE
     else:
         code = re.sub(r"--[^\n]*|/\*.*?\*/", " ", code, flags=re.DOTALL)

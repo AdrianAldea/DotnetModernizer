@@ -12,7 +12,7 @@ LangGraph workflow, two MCP servers, retrieval, reflection, approval, checkpoint
 - [x] Tokens, API retries, hidden connection string passwords
 - [x] Local models with Ollama, so a live run needs no key
 - [x] Choose a local model in the web app
-- [ ] Run a live model on the sample and publish the pass rate. Five runs with `qwen3:8b` are in the README. Open: repeat them with the corrected note about data access, and with a larger model
+- [ ] Run a live model on the sample and publish the pass rate. Runs with `qwen3:8b` and `devstral:24b` on both samples are in the README. Open: newer models, and more runs
 
 ## Phase 3: version upgrades (done, except live results)
 - [x] .NET Framework 4.x, .NET Core 1.0 to 3.1 and .NET 5 to 10 as source, .NET 8 to 11 as target
