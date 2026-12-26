@@ -827,6 +827,15 @@ def test_a_file_with_an_edit_that_does_not_fit_is_left_out(file, old, new, reaso
     assert (applied.review == []) == (file == "src/A.cs")
 
 
+def test_an_edit_that_fits_two_places_names_them():
+    text = "class A\n{\n    int x = 1;\n\n    int x = 1;\n}\n"
+    edit = Edit(file="A.cs", old="    int x = 1;\r\n", new="    int y = 1;\n")
+    applied = guard(
+        Proposal(explanation="", read=[], edits=[edit], packages=[]), lambda _: text, {"A.cs"}, set(), set()
+    )
+    assert applied.files == {} and "at lines 3, 5. Add the line before or after it" in applied.skipped[0]
+
+
 @pytest.mark.parametrize(
     ("old", "new", "is_present"),
     [

@@ -202,8 +202,10 @@ The report of a live run also lists the model calls, tokens and model seconds.
 | `samples/net6-bookings`, run 4 | `9fc92ec` | different | |
 | `samples/net6-warehouse`, run 1 | `c524fac` | same | 2 methods, for NaN and similar values (26 and 11 of 241 calls) |
 | `samples/net6-warehouse`, runs 2 and 3 | `9fc92ec` | same | 1 method, for NaN and Infinity (26 of 241 calls) |
+| `samples/net6-warehouse`, run 4 | `98c5d3b` | does not build | |
+| `samples/net6-warehouse`, run 5 | `98c5d3b` | same | 1 of 241 calls, for `null` |
 
-  Runs 3 and 5 of `net6-bookings` made the same edits, so they count as one result. They needed five attempts and no extra one. Both newer runs of `net6-warehouse` used the two extra attempts without success: the model did not know the name of the JSON option that allows NaN. A note in `knowledge/` names it now, but this has not been measured again.
+  Runs 3 and 5 of `net6-bookings` made the same edits, so they count as one result. They needed five attempts and no extra one. Runs 2 and 3 of `net6-warehouse` used the two extra attempts without success: the model did not know the name of the JSON option that allows NaN. A note in `knowledge/` names it since then. That solved NaN and Infinity in run 5, but in run 4 the model declared a variable twice and could not correct it, because its edits matched two places. The tool now names the lines of both places. This has not been measured. The note was written after looking at this sample, so expect less on your own code.
 
 - **AI rewrites: five runs with `qwen3:8b`.** Three on `samples/legacy-payroll` passed 3, 2 and 3 of 6 files, in 7 to 17 minutes. Two on `samples/legacy-orders` were made before:
 
