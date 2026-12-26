@@ -594,6 +594,26 @@ def test_edge_cases_get_attempts_of_their_own():
     assert compare.next_to_solve([edge, warning], is_extra=True) == [edge], "the extra attempts are only for these"
 
 
+def test_an_edit_that_only_trades_errors_is_no_progress():
+    def error(message, line, file="A.cs"):
+        return problem(message, "error") | {"file": file, "line": line}
+
+    added = {"A.cs": compare.added_lines("one\ntwo\nthree\n", "one\nnew\n2\nthree\n")}
+    assert added == {"A.cs": {2, 3}}
+    old = [error("ambiguous", 2)]
+    assert compare.only_trades_errors([error("not valid", 3)], old, added)
+    assert compare.only_trades_errors([error("ambiguous", 4), error("not valid", 3)], old, added)
+    progress = {
+        "an error that was hidden before": [error("hidden", 4)],
+        "an error in another file": [error("not valid", 3, "B.cs")],
+        "one of them was hidden": [error("not valid", 3), error("hidden", 4)],
+        "it builds": [problem("another result")],
+    }
+    for reason, new in progress.items():
+        assert not compare.only_trades_errors(new, old, added), reason
+    assert not compare.only_trades_errors([error("not valid", 3)], [*old, error("x", 9)], added), "fewer errors"
+
+
 def test_only_files_that_do_not_compile_are_taken_back():
     before = {"App.csproj": "new", "B.cs": "b1"}
     after = before | {"A.cs": "a2", "B.cs": "b2", "C.cs": "c2"}

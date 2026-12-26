@@ -141,9 +141,17 @@ class A {
         t.Abort();                              // thread-abort
         Console.WriteLine(d);                   // number-format
         app.UseMvc();                           // mvc-routing
-        services.AddMvc();                      // mvc-json
+        services.AddMvc();                      // mvc-json, mvc-json-numbers
+        services.AddControllers(o => { });      // mvc-json-numbers
         services.SetCompatibilityVersion(1);    // compatibility-version
     }
+}
+class PriceController {
+    public object Get(DateTime from,            // mvc-dates
+        [FromQuery] DateTime? to) => null;      // mvc-dates
+}
+[ApiController] class Prices {
+    public object Get(System.DateTime day) => day; // mvc-dates
 }
 """
 UNCHANGED = """using System.Text;
@@ -155,6 +163,13 @@ class B {
         Encoding.UTF8, control.BeginInvoke(null), i.GetHashCode(), string.Compare(s, "a", StringComparison.Ordinal),
         s.IndexOf('a'), s.IndexOf("a", StringComparison.Ordinal), ids.Contains(1),
     };
+    void N(IServiceCollection services) { services.AddControllers().AddNewtonsoftJson(); AddControllers(); }
+    public object Get(DateTime day) => day;
+}
+class DayController {
+    public object Post([FromBody] DateTime day) => day;
+    public object Get(string day, DateTimeOffset at) => Next(DateTime.Parse(day));
+    private object Next(DateTime day) => day;
 }
 """
 
@@ -171,9 +186,10 @@ def changes(sandbox):
 
 def test_changed_behavior_is_found_in_the_right_line(changes):
     wanted = {
-        (number, line.split("// ")[1].strip())
+        (number, name)
         for number, line in enumerate(CHANGED.splitlines(), 1)
         if "// " in line and number > 1
+        for name in line.split("// ")[1].strip().split(", ")
     }
     assert {(item["line"], item["id"]) for item in changes if item["file"] == "Changed.cs"} == wanted
 

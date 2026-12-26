@@ -1,5 +1,6 @@
 """Decides what is wrong after an upgrade by comparing it with the old version."""
 
+import difflib
 import re
 
 from .frameworks import FRAMEWORK, moniker, sdk_tag
@@ -220,6 +221,27 @@ def is_better(new: list[dict], new_built: bool, old: list[dict], old_built: bool
         return sum(item["count"] for item in blocking(problems)), edges, len(problems)
 
     return size(new) <= size(old)
+
+
+def added_lines(before: str, after: str) -> set[int]:
+    """The numbers of the lines in `after` that are new or changed."""
+    matcher = difflib.SequenceMatcher(None, before.splitlines(), after.splitlines(), autojunk=False)
+    blocks = [range(start, end) for tag, _, _, start, end in matcher.get_opcodes() if tag != "equal"]
+    return {number + 1 for block in blocks for number in block}
+
+
+def only_trades_errors(new: list[dict], old: list[dict], added: dict[str, set[int]]) -> bool:
+    """Do the changed lines themselves not compile, without fewer errors in total?
+
+    Otherwise a fix that replaces one error by another one is kept. The next attempt then starts from a line that
+    the model made up, and can turn it back into the first error, again and again.
+    Errors in other lines are different: the compiler may not have reached them before.
+    """
+    new, old = ([item for item in problems if item["kind"] == "error"] for problems in (new, old))
+    known = {(item["code"], item["file"], item["message"]) for item in old}
+    others = [item for item in new if (item["code"], item["file"], item["message"]) not in known]
+    are_own = all(item["line"] in added.get(item["file"], set()) for item in others)
+    return len(new) >= len(old) > 0 and bool(others) and are_own
 
 
 def without_errors(
