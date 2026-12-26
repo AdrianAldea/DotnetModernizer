@@ -2,6 +2,7 @@
 
     assess -> approve (human) -> baseline -> update -> verify <-> fix -> finish
 
+After that, a person can write to the model. Then the graph starts again at `fix`, from the current files.
 Only `fix` uses a model. `verify` compares the new version with what the old version really did.
 """
 
@@ -17,7 +18,7 @@ from langgraph.types import Command, RetryPolicy, interrupt
 
 from ..knowledge import KnowledgeBase
 from ..tools import Toolbox, ToolError
-from . import clashes, edges, frameworks, legacy, nuget, rules
+from . import clashes, conversation, edges, frameworks, legacy, nuget, rules
 from .assessment import Check, assess
 from .compare import (
     added_lines,
@@ -25,12 +26,13 @@ from .compare import (
     expectations,
     find_problems,
     is_better,
+    is_same,
     may_try_again,
     next_to_solve,
     only_trades_errors,
     without_errors,
 )
-from .fixer import Fixer, guard
+from .fixer import Fixer, Proposal, UnusableAnswer, guard
 from .legacy import Lookup
 from .repair import add_usage, ask_for_fix, change_packages, new_packages, repeated, with_code
 from .scan import scan
@@ -52,6 +54,7 @@ class State(TypedDict, total=False):
     rewritten: list[dict]  # notes about code that rules changed because of a build error
     best: dict  # {"files", "problems", "built", "edges", "rewritten"}: where the next attempt starts
     attempt: int
+    limit: int  # the last attempt that a message allows. Missing before the first message
     history: Annotated[list[dict], operator.add]
     review: Annotated[list[dict], operator.add]  # of the changes that were kept
     unconfirmed: list[dict]  # the review notes of the change that is being verified
@@ -147,7 +150,7 @@ class _Steps:
         current = await self._check(state, state["files"])
         failed, dropped = current["problems"], []
         tried = Snapshot(self._workspace_of(), state["files"])
-        if best and not self._improves(current, best):
+        if best and not self._is_kept(state, current, best):
             known = Snapshot(self._workspace_of(), best["files"]).paths
             files, left_out = without_errors(best["files"], state["files"], failed, known)
             partial = await self._check(state, files) if left_out else best
@@ -155,7 +158,8 @@ class _Steps:
                 best, partial
             ):  # "as good as before" is not enough here
                 current, dropped = partial, left_out
-        if best and not self._improves(current, best):
+        is_undone = bool(best) and not self._is_kept(state, current, best)
+        if is_undone:
             entry = {"attempt": attempt, "event": "undone", "problems": with_code(failed, tried)}
             projects_changed = _project_files(best["files"]) != _project_files(state["files"])
             change, current = {"history": [entry], "restore": projects_changed}, best
@@ -167,8 +171,22 @@ class _Steps:
                     entry | ({"dropped": dropped, "errors": with_code(failed, tried)} if dropped else {})
                 ]
                 change["review"] = [note for note in state.get("unconfirmed", []) if note["file"] not in dropped]
-        can_continue = self._fixer and may_try_again(current["problems"], attempt, self._max_attempts)
+        can_continue = self._fixer and self._may_continue(state, current["problems"], attempt, is_undone)
         return Command(update=change | current, goto="fix" if can_continue else "finish")
+
+    def _may_continue(self, state: State, problems: list[dict], attempt: int, has_failed: bool) -> bool:
+        if not conversation.has_message(state.get("history", [])):
+            return may_try_again(problems, attempt, self._max_attempts)
+        # The person decides about everything that is not blocking, so the model does not go on with it alone.
+        return attempt < state["limit"] and (has_failed or bool(blocking(problems)))
+
+    def _is_kept(self, state: State, new: dict, old: dict) -> bool:
+        """A person may also ask for other code with the same result. Then it does not have to improve anything."""
+        if self._improves(new, old):
+            return True
+        if not conversation.has_message(state.get("history", [])) or not new["built"] or blocking(new["problems"]):
+            return False
+        return is_same(new["problems"], old["problems"])
 
     def _improves(self, new: dict, old: dict) -> bool:
         if not is_better(new["problems"], new["built"], old["problems"], old["built"]):
@@ -250,8 +268,12 @@ class _Steps:
         attempt, snapshot = state["attempt"] + 1, Snapshot(self._workspace_of(), state["files"])
         _announce("fixing", attempt)
         findings = await self._current_findings(state, snapshot)
-        problems = next_to_solve(state["problems"], is_extra=attempt > self._max_attempts)
+        has_message = conversation.has_message(state.get("history", []))
+        problems = next_to_solve(state["problems"], is_extra=not has_message and attempt > self._max_attempts)
         proposal, usage = await ask_for_fix(self._fixer, self._knowledge, snapshot, state, attempt, problems, findings)
+        if has_message and _is_only_an_answer(proposal):
+            entry = {"attempt": state["attempt"], "event": "answered", "explanation": proposal.explanation}
+            return Command(update={"history": [entry], "usage": usage}, goto="finish")
         tests = {path.rpartition("/")[0] + "/" for path in state["assessment"]["tests"]}
         test_files = {path for path in snapshot.paths if any(path.startswith(folder) for folder in tests)}
         broken = {item["file"] for item in state["problems"] if item["kind"] == "error"}
@@ -276,7 +298,7 @@ class _Steps:
         }
         update = {"attempt": attempt, "history": [entry], "usage": usage}
         if not changed:
-            can_continue = may_try_again(state["problems"], attempt, self._max_attempts)
+            can_continue = self._may_continue(state, state["problems"], attempt, has_failed=True)
             return Command(update=update, goto="fix" if can_continue else "finish")
         update |= {
             "files": state["files"] | changed,
@@ -304,7 +326,7 @@ class _Steps:
             kept = {entry["attempt"] for entry in history if entry["event"] == "kept"} - partly
             path = rules.describe_path(assessment["source"], self._target)
             doubtful = {item["file"] for item in state["problems"] if item["kind"] == "edge"}
-            for entry in history:
+            for entry in conversation.before_messages(history):  # later explanations are replies to a person
                 is_right = entry["event"] == "proposed" and doubtful.isdisjoint(entry["edited"])
                 if is_right and entry["attempt"] in kept:
                     self._knowledge.remember(path, entry["explanation"])
@@ -364,11 +386,21 @@ def build_graph(
     graph.add_node("verify", steps.verify)
     graph.add_node("fix", steps.fix, retry_policy=_API_RETRY)
     graph.add_node("finish", steps.finish)
-    graph.add_edge(START, "assess")
+    graph.add_conditional_edges(START, _first_step, ["assess", "fix"])
     graph.add_edge("assess", "approve")
     graph.add_edge("update", "verify")
     graph.add_edge("finish", END)
     return graph.compile(checkpointer=checkpointer)
+
+
+def _first_step(state: State) -> Literal["assess", "fix"]:
+    """An upgrade that has an outcome only starts again because of a message."""
+    return "fix" if state.get("outcome") else "assess"
+
+
+def _is_only_an_answer(proposal: Proposal) -> bool:
+    has_more = proposal.edits or proposal.packages or proposal.read
+    return not has_more and not isinstance(proposal, UnusableAnswer)
 
 
 def _announce(step: str, attempt: int = 0) -> None:

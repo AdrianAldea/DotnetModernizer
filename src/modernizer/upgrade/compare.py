@@ -204,6 +204,10 @@ def _without_places(problems: list[dict]) -> list[tuple]:
     return [(item["kind"], item["code"], item["file"], item["message"], item["count"]) for item in problems]
 
 
+def is_same(new: list[dict], old: list[dict]) -> bool:
+    return _without_places(new) == _without_places(old)
+
+
 def is_better(new: list[dict], new_built: bool, old: list[dict], old_built: bool) -> bool:
     """Should the next attempt continue from the new state? Otherwise the change is undone."""
     if new_built != old_built:
@@ -212,7 +216,7 @@ def is_better(new: list[dict], new_built: bool, old: list[dict], old_built: bool
         # Fixing one error often uncovers others that the compiler could not reach before.
         return any(item not in new for item in old)
 
-    if new and _without_places(new) == _without_places(old):
+    if new and is_same(new, old):
         return False  # a guess without any effect would only hide the original code from the next attempt
 
     def size(problems: list[dict]) -> tuple[int, int, int]:

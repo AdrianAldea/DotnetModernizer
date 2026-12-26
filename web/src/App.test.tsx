@@ -222,6 +222,68 @@ test("attempts show whether they were kept, undone or rejected", async () => {
   expect(screen.getByText("It builds, but it behaves differently.").closest(".result-bad")).toBeTruthy();
 });
 
+test("a person can write to the AI, and sees its answer between the attempts", async () => {
+  const attempt = { attempt: 5, event: "proposed" as const, explanation: "Dates again", edited: [], reasons: [] };
+  server = upgrade({
+    status: "finished",
+    model: "ollama:devstral:24b",
+    outcome: "incomplete",
+    history: [
+      attempt,
+      { attempt: 5, event: "undone", problems: [] },
+      { attempt: 5, event: "asked", message: "Why dates?" },
+      { attempt: 5, event: "answered", explanation: "I mixed up two problems." },
+    ],
+  });
+  render(<App />);
+  expect((await screen.findByText("Why dates?")).closest("section")!.textContent).toContain("You");
+  expect(screen.getByText("I mixed up two problems.")).toBeTruthy();
+  expect(screen.getAllByText("Attempt 5")).toHaveLength(1);
+
+  await userEvent.click(screen.getByRole("button", { name: "App.csproj" }));
+  await userEvent.click(screen.getByRole("button", { name: "Write to the AI to change something" }));
+  const input = screen.getByLabelText<HTMLTextAreaElement>("Write to the AI");
+  expect(document.activeElement).toBe(input);
+  await userEvent.type(input, "Fix the numbers{Enter}");
+  expect(calls).toEqual([["/api/runs/abc/messages", { text: "Fix the numbers" }]]);
+  await waitFor(() => expect(input.value).toBe(""));
+});
+
+test("a message can be about the file that is open", async () => {
+  server = upgrade({ status: "finished", model: "ollama:devstral:24b", outcome: "incomplete" });
+  render(<App />);
+  const open = async () => {
+    await userEvent.click(await screen.findByRole("button", { name: "App.csproj" }));
+    await userEvent.click(screen.getByRole("button", { name: "Write to the AI about this file" }));
+    return screen.getByLabelText<HTMLTextAreaElement>("Write to the AI");
+  };
+  const input = await open();
+  expect(input.value).toBe("App.csproj: ");
+  await userEvent.type(input, "why?");
+  expect((await open()).value).toBe("App.csproj: why?");
+});
+
+test("a message that is refused stays in the field", async () => {
+  server = upgrade({ status: "finished", model: "ollama:devstral:24b", outcome: "incomplete" });
+  vi.stubGlobal("fetch", async (_: string, options?: RequestInit) =>
+    options?.body
+      ? new Response(JSON.stringify({ detail: "Another run is active." }), { status: 409 })
+      : new Response(JSON.stringify(server)),
+  );
+  render(<App />);
+  const input = await screen.findByLabelText<HTMLTextAreaElement>("Write to the AI");
+  await userEvent.type(input, "Try again{Enter}");
+  expect((await screen.findByRole("alert")).textContent).toBe("Another run is active.");
+  expect(input.value).toBe("Try again");
+});
+
+test("without an AI model there is nobody to write to", async () => {
+  server = upgrade({ status: "finished", outcome: "incomplete" });
+  render(<App />);
+  expect(await screen.findByText(/did not use an AI model/)).toBeTruthy();
+  expect(screen.queryByRole("textbox")).toBeNull();
+});
+
 test("a folder is picked, loaded and removed again", async () => {
   window.location.hash = "";
   const shop = { name: "Shop", kind: "upgrade", path: "/code/Shop" };

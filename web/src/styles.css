@@ -413,6 +413,40 @@ article {
 .attempt-kept {
   border-color: var(--proven);
 }
+.message,
+.answer {
+  padding: 0.75rem 1rem;
+  max-width: 44rem;
+  display: grid;
+  gap: 0.5rem;
+}
+.message {
+  background: var(--fresh);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+.answer {
+  border-left: 3px solid var(--action);
+}
+.composer {
+  display: grid;
+  gap: 0.5rem;
+  max-width: 44rem;
+}
+.composer .quiet {
+  flex: 1 1 16rem;
+  font-size: 0.875rem;
+}
+textarea {
+  width: 100%;
+  font: inherit;
+  color: inherit;
+  background: var(--fresh);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 0.5rem;
+  resize: vertical;
+}
 .attempt p {
   max-width: 44rem;
 }

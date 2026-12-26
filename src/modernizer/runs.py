@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Literal
 
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
+from langgraph.graph import START
 from langgraph.types import Command
 from pydantic import BaseModel
 
@@ -18,8 +19,10 @@ from . import graph as migration
 from . import report as migration_report
 from .knowledge import KnowledgeBase
 from .models import create_generator, create_model
+from .policy import redact
 from .project import Project
 from .tools import Toolbox, ToolError
+from .upgrade import conversation
 from .upgrade import graph as upgrade
 from .upgrade import report as upgrade_report
 from .upgrade.assessment import Check
@@ -145,9 +148,10 @@ def _status(snapshot) -> str:
 
 def _describe(settings: Settings, snapshot) -> dict:
     values = snapshot.values
-    run = {"status": _status(snapshot), "kind": settings.kind}
+    run = {"status": _status(snapshot), "kind": settings.kind, "out": str(settings.out)}
     if settings.kind == "upgrade":
-        return run | upgrade_report.describe(values)
+        out = str(upgrade_report.folder(settings.out, values))
+        return run | upgrade_report.describe(values) | {"out": out}
     return run | {
         "plan": values.get("plan", []),
         "results": values.get("results", {}),
@@ -172,6 +176,25 @@ async def read(store: RunStore, run_id: str) -> dict:
     async with AsyncSqliteSaver.from_conn_string(str(store.checkpoints)) as saver:
         graph = _build(settings, store, run_id, None, saver)
         return _describe(settings, await graph.aget_state(_config(run_id)))
+
+
+async def add_message(store: RunStore, run_id: str, message: str) -> None:
+    """Write to the model of a finished upgrade. `advance` then lets it answer and try again.
+
+    The message is stored first, so it is not lost when Docker is off or the app is closed.
+    """
+    settings, config = store.load(run_id), _config(run_id)
+    if settings.kind != "upgrade":
+        raise ValueError("You can only write to the AI about an upgrade.")
+    if settings.model in ("none", "replay"):
+        raise ValueError("This run did not use an AI model. Choose one on the start page, then start a new run.")
+    async with AsyncSqliteSaver.from_conn_string(str(store.checkpoints)) as saver:
+        graph = _build(settings, store, run_id, None, saver)
+        snapshot = await graph.aget_state(config)
+        if _status(snapshot) != "finished" or snapshot.values["outcome"] == "baseline_failed":
+            raise ValueError("You can write to the AI when the upgrade has ended with a result.")
+        update = conversation.asked(snapshot.values["attempt"], redact(message))
+        await graph.aupdate_state(config, update, as_node=START)  # as if the graph was called again
 
 
 async def advance(
@@ -217,13 +240,14 @@ async def advance(
 def _finish(store: RunStore, run_id: str, settings: Settings, snapshot) -> dict:
     description = _describe(settings, snapshot)
     # report.json is written last. If it exists, the user may already have edited the files.
-    if description["status"] == "finished" and not (settings.out / "report.json").exists():
+    out = Path(description["out"])
+    if description["status"] == "finished" and not (out / "report.json").exists():
         if settings.kind == "upgrade":
             workspace = store.workspace(run_id, settings)
-            upgrade_report.write_report(workspace, settings.model, snapshot.values, settings.out)
+            upgrade_report.write_report(workspace, settings.model, snapshot.values, out)
         else:
             project = Project.load(settings.project)
-            migration_report.write_report(project, settings.model_dump(), snapshot.values, settings.out)
+            migration_report.write_report(project, settings.model_dump(), snapshot.values, out)
     return description
 
 

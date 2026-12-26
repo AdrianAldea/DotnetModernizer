@@ -9,7 +9,7 @@ from pathlib import Path
 
 from .evals import benchmark_problems, evaluate
 from .project import initialize
-from .runs import DEFAULT_ATTEMPTS, KNOWLEDGE, REPOSITORY, RunStore, Settings, advance, succeeded
+from .runs import DEFAULT_ATTEMPTS, KNOWLEDGE, REPOSITORY, RunStore, Settings, advance, read, succeeded
 from .tools import ToolError
 from .upgrade.fixer import default_model
 from .upgrade.frameworks import RECOMMENDED, label, parse_target
@@ -114,13 +114,14 @@ def _print_upgrade_result(run: dict, settings: Settings, report: Path) -> None:
         # One command per line and quoted paths, so that they work in PowerShell and in folders with spaces.
         title = "To use it:" if run["outcome"] == "upgraded" else "To finish it by hand:"
         print(f'{title}\n  cd "{settings.project}"\n  git switch -c upgrade')
-        print(f'  git apply "{settings.out / "upgrade.patch"}"')
+        print(f'  git apply "{report.parent / "upgrade.patch"}"')
 
 
 async def carry_out(store: RunStore, run_id: str, *, approve: bool) -> int:
     settings = store.load(run_id)
     is_upgrade = settings.kind == "upgrade"
-    was_finished = (settings.out / "report.json").exists()
+    before = await read(store, run_id)
+    was_finished = before["status"] == "finished" and (Path(before["out"]) / "report.json").exists()
     on_event = _print_upgrade_event if is_upgrade else _print_event
     run = await advance(store, run_id, on_event=on_event)
     if run["status"] == "waiting":
@@ -136,7 +137,7 @@ async def carry_out(store: RunStore, run_id: str, *, approve: bool) -> int:
     if run["status"] == "rejected":
         print("Plan rejected. Nothing was changed.")
         return 0
-    report = settings.out / "report.md"
+    report = Path(run["out"]) / "report.md"
     if was_finished:
         print(f"This run is already finished. Report: {report}")
         return 0

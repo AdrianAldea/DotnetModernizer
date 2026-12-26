@@ -1,12 +1,18 @@
 import { type ReactNode, useState } from "react";
-import type { Finding, HistoryEntry, Problem, Step, UpgradeRun } from "./api";
+import { flushSync } from "react-dom";
+import type { Finding, Step, UpgradeRun } from "./api";
+import { Conversation, canWrite, type Draft } from "./Conversation";
 import { Diff } from "./Diff";
+import { Place, Problems } from "./Problems";
 import { Decision, RunPage, Stopped, type RunActions } from "./RunPage";
 import { count } from "./text";
 
 interface Props extends RunActions {
   run: UpgradeRun;
+  onWrite: Draft["onWrite"];
 }
+
+const progress = (run: UpgradeRun) => (run.step ? activity(run.step.step, run.step.attempt, run) : "Starting…");
 
 // 0 is .NET Framework, 1.0 to 3.1 are .NET Core, and later versions are whole numbers.
 const version = (value: number) =>
@@ -34,7 +40,7 @@ function activity(step: Step, attempt: number, run: UpgradeRun): string {
   }
 }
 
-function Summary({ run, onDecide, onContinue }: Props) {
+function Summary({ run, onDecide, onContinue, onOpenConversation }: Props & { onOpenConversation: () => void }) {
   const plan = run.assessment;
   switch (run.status) {
     case "waiting":
@@ -49,7 +55,7 @@ function Summary({ run, onDecide, onContinue }: Props) {
         </Decision>
       );
     case "running":
-      return <p role="status">{run.step ? activity(run.step.step, run.step.attempt, run) : "Starting…"}</p>;
+      return <p role="status">{progress(run)}</p>;
     case "failed":
     case "paused":
       return <Stopped error={run.error} onContinue={onContinue} />;
@@ -70,6 +76,11 @@ function Summary({ run, onDecide, onContinue }: Props) {
               {run.outcome === "upgraded" ? "To use it" : "To finish it by hand"}, run <code>git apply "{run.out}/upgrade.patch"</code> on a new branch.
             </p>
           )}
+          {canWrite(run) && (
+            <button className="link" onClick={onOpenConversation}>
+              Write to the AI to change something
+            </button>
+          )}
         </div>
       );
     }
@@ -84,14 +95,6 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
     </section>
   );
 }
-
-const Place = ({ file, line }: { file: string; line?: number }) =>
-  file ? (
-    <span className="file quiet">
-      {file}
-      {line ? `:${line}` : ""}
-    </span>
-  ) : null;
 
 /** One entry per kind of change, because old code can print numbers in hundreds of places. */
 function Findings({ items }: { items: Finding[] }) {
@@ -114,64 +117,7 @@ function Findings({ items }: { items: Finding[] }) {
   );
 }
 
-function Problems({ items }: { items: Problem[] }) {
-  return (
-    <ul className="entries">
-      {items.map((item, index) => (
-        <li key={index}>
-          <pre className="wrapped">{[item.code, item.message].filter(Boolean).join(" ")}</pre>
-          <Place file={item.file} line={item.line} />
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-function Attempts({ history }: { history: HistoryEntry[] }) {
-  const attempts = history.filter((entry) => entry.explanation !== undefined);
-  return attempts.map((entry) => {
-    const result = history.find((other) => other.attempt === entry.attempt && other.problems);
-    const left = result?.problems?.length ?? 0;
-    const isGood = result?.event === "kept";
-    const dropped = result?.dropped?.join(", ");
-    const kept = dropped ? `Kept without the change in ${dropped}, which did not build` : "Kept";
-    const verdict = entry.reasons?.length
-      ? `Rejected before it was tried. ${entry.reasons.join(". ")}`
-      : result?.event === "undone"
-        ? result.problems!.some((problem) => problem.kind === "error")
-          ? "Undone, because it did not build"
-          : "Undone, because it did not improve the result"
-        : result
-          ? left
-            ? `${kept}, with ${count(left, "problem")} left`
-            : `${kept}, and no problems are left`
-          : "Being checked";
-    return (
-      <section className={isGood ? "attempt attempt-kept" : "attempt"} key={entry.attempt}>
-        <h3>Attempt {entry.attempt}</h3>
-        <p>{entry.explanation}</p>
-        <p className="quiet">{verdict}.</p>
-        {entry.skipped && entry.skipped.length > 0 && (
-          <p className="quiet">Not used: {entry.skipped.join(". ")}.</p>
-        )}
-        {result?.errors && (
-          <details>
-            <summary>Show the build errors</summary>
-            <Problems items={result.errors} />
-          </details>
-        )}
-        {left > 0 && (
-          <details>
-            <summary>Show what was still wrong</summary>
-            <Problems items={result!.problems!} />
-          </details>
-        )}
-      </section>
-    );
-  });
-}
-
-function OverviewPage({ run }: { run: UpgradeRun }) {
+function OverviewPage({ run, ...conversation }: { run: UpgradeRun } & Draft) {
   const plan = run.assessment!;
   const manual = [...plan.manual, ...run.review];
   const isFinished = run.status === "finished";
@@ -183,7 +129,7 @@ function OverviewPage({ run }: { run: UpgradeRun }) {
           <Problems items={run.problems} />
         </Section>
       )}
-      <Attempts history={run.history} />
+      <Conversation run={run} progress={progress(run)} {...conversation} />
       {isFinished
         ? run.remaining.length > 0 && (
             <Section title="Check these places yourself">
@@ -262,10 +208,20 @@ export function UpgradeView(props: Props) {
     { title: "Changed by AI", files: run.files.filter((candidate) => candidate.by_ai) },
   ];
 
+  const [draft, setDraft] = useState("");
+  const openConversation = (about = "") => {
+    // The text field must be on the page before it can get the focus.
+    flushSync(() => {
+      setSelected("");
+      if (about && !draft.includes(about)) setDraft(draft ? `${draft} ${about}: ` : `${about}: `);
+    });
+    document.getElementById("message")?.focus();
+  };
+
   const plan = run.assessment;
   const title = plan ? `${run.project}: ${version(plan.source)} to ${version(run.target)}` : run.project;
   return (
-    <RunPage run={run} title={title} summary={<Summary {...props} />}>
+    <RunPage run={run} title={title} summary={<Summary {...props} onOpenConversation={() => openConversation()} />}>
       {run.assessment && (
         <div className="workspace">
           <nav aria-label="Changed files">
@@ -297,10 +253,15 @@ export function UpgradeView(props: Props) {
           {file ? (
             <article>
               <h2 className="file">{file.path}</h2>
+              {canWrite(run) && (
+                <p>
+                  <button onClick={() => openConversation(file.path)}>Write to the AI about this file</button>
+                </p>
+              )}
               <Diff before={file.before} after={file.after} />
             </article>
           ) : (
-            <OverviewPage run={run} />
+            <OverviewPage run={run} draft={draft} onDraft={setDraft} onWrite={props.onWrite} />
           )}
         </div>
       )}

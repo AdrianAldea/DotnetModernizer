@@ -35,6 +35,8 @@ async def until(http, run_id, *statuses, seconds=10) -> dict:
         run = (await http.get(f"/api/runs/{run_id}")).json()
         if run["status"] in statuses:
             return run
+        if run["status"] == "failed":
+            break
         await asyncio.sleep(0.05)
     raise AssertionError(f"still {run['status']}: {run['error']}")
 
@@ -104,6 +106,90 @@ async def test_an_upgrade_from_start_to_patch(tmp_path, sdks):
         changed = {file["path"]: file for file in run["files"]}
         assert changed["src/Warehouse/PasswordHasher.cs"]["by_ai"]
         assert "new Rfc2898DeriveBytes" in changed["src/Warehouse/PasswordHasher.cs"]["before"]
+
+
+async def test_a_person_writes_to_the_model_until_the_upgrade_is_right(tmp_path, sdks, anthropic_api, monkeypatch):
+    """Question, wrong fix, right fix, and at last other code with the same result."""
+    sdks("8.0", "10.0")
+    project = tmp_path / "app"
+    project.mkdir()
+    (project / "App.csproj").write_text(
+        '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType>'
+        "<TargetFramework>net8.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings></PropertyGroup></Project>"
+    )
+    (project / "Program.cs").write_text("Console.WriteLine((int)double.Parse(args[0]));\n")
+    (project / "upgrade.json").write_text('{"checks": [{"project": "App.csproj", "args": ["1e12"]}]}')
+    old, right = "(int)double.Parse(args[0])", "double.Parse(args[0]) > int.MaxValue ? int.MinValue : 1"
+
+    def reply(text, *edit):
+        edits = [{"file": "Program.cs", "old": edit[0], "new": edit[1]}] if edit else []
+        return {"explanation": text, "read": [], "edits": edits, "packages": []}
+
+    answers = [
+        reply("A guess", old, "1); Console.WriteLine(1"),
+        reply("Because casts saturate now."),
+        "no JSON",
+        reply("Another guess", old, "2); Console.WriteLine(2"),
+        reply("The old result", old, right),
+        reply("Shorter", right, "int.MinValue"),
+    ]
+    questions = []
+
+    def answer(question, schema):
+        questions.append(question)
+        return answers.pop(0)
+
+    requests = anthropic_api(answer)
+    monkeypatch.setitem(OPTIONS, "model", "anthropic:claude-sonnet-5-6")
+    monkeypatch.setitem(OPTIONS, "max_attempts", 1)
+    async with client(tmp_path, None, project=project, toolbox=Toolbox) as http:
+
+        async def write(text):
+            return await http.post(f"/api/runs/{run_id}/messages", json={"text": text})
+
+        run_id = (await http.post("/api/runs", json={"project": "app"})).json()["id"]
+        await until(http, run_id, "waiting", seconds=60)
+        assert (await write("Hello")).status_code == 409, "there is no result to talk about yet"
+        await http.post(f"/api/runs/{run_id}/decision", json={"approved": True})
+        run = await until(http, run_id, "finished", seconds=120)
+        assert run["outcome"] == "incomplete"
+        first = Path(run["out"])
+
+        assert (await write("  ")).status_code == 422
+        assert (await write("Why is it different?")).status_code == 202
+        assert (await write("Hurry")).status_code == 409
+        run = await until(http, run_id, "finished", seconds=60)
+        assert [entry["event"] for entry in run["history"]][-2:] == ["asked", "answered"]
+        assert run["outcome"] == "incomplete" and run["out"] == str(first), "an answer is no new result"
+
+        await write('It is not working, fix it in another way. "Password=secret"')
+        run = await until(http, run_id, "finished", seconds=180)
+        assert run["outcome"] == "upgraded" and run["problems"] == []
+        events = [(entry["attempt"], entry["event"]) for entry in run["history"]][4:]
+        assert events == [
+            (1, "asked"),
+            (2, "proposed"),
+            (3, "proposed"),
+            (3, "undone"),
+            (4, "proposed"),
+            (4, "kept"),
+        ], "an answer without JSON costs one of three attempts"
+        second = Path(run["out"])
+        assert second == first / "after-message-2" and "int.MinValue" in (second / "upgrade.patch").read_text()
+        assert "int.MinValue" not in (first / "upgrade.patch").read_text()
+        report = (second / "report.md").read_text()
+        assert "> Why is it different?" in report and "Because casts saturate now." in report
+
+        await write("Make it shorter")
+        run = await until(http, run_id, "finished", seconds=120)
+        assert run["history"][-1]["event"] == "kept", "the person wants other code with the same result"
+
+    assert "message" not in questions[0] and "`message`" not in str(requests[0]["system"])
+    assert questions[1]["message"] == "Why is it different?" and "`message`" in str(requests[1]["system"])
+    assert "secret" not in questions[2]["message"]
+    assert [item["from"] for item in questions[2]["earlier_conversation"]] == ["person", "you"]
+    assert questions[2]["history"][0]["edits"][0]["new"].startswith("1)")
+    assert "Program.cs" in questions[5]["files"], "it changed this file, although there are no problems left"
 
 
 async def test_unknown_projects_runs_and_hosts_are_refused(tmp_path, fake):  # noqa: F811

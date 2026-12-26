@@ -94,7 +94,9 @@ export type Step = "assessing" | "baseline" | "verifying" | "probing" | "fixing"
 
 export interface HistoryEntry {
   attempt: number;
-  event: "proposed" | "rejected" | "kept" | "undone";
+  /** `asked`: a person wrote to the AI. `answered`: it replied without changing anything */
+  event: "proposed" | "rejected" | "kept" | "undone" | "asked" | "answered";
+  message?: string;
   explanation?: string;
   edited?: string[];
   reasons?: string[];
@@ -205,5 +207,6 @@ export const api = {
   chooseModel: (name: string) => request<{ name: string }>("model", { name }, "PUT"),
   start: (project: string, target: number) => request<{ id: string }>("runs", { project, target }),
   decide: (id: string, approved: boolean) => request<{ id: string }>(`runs/${id}/decision`, { approved }),
+  write: (id: string, text: string) => request<{ id: string }>(`runs/${id}/messages`, { text }),
   resume: (id: string) => request<{ id: string }>(`runs/${id}/continue`, {}),
 };

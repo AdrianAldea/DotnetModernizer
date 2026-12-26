@@ -49,6 +49,8 @@ LangGraph workflow, two MCP servers, retrieval, reflection, approval, checkpoint
 ## Phase 6: product (partly done)
 - [x] Web app to approve plans, follow progress and review changes
 - [x] Load projects in the web app
+- [x] Write to the AI after an upgrade, so that it answers or tries another way
+- [ ] The same for rewrites
 - [ ] Open a pull request with the patch
 - [ ] OpenTelemetry traces
 - [ ] Azure Container Apps with Managed Identity and Bicep, once there is a login

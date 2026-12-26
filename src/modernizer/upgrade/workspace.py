@@ -2,6 +2,7 @@
 
 import shutil
 import subprocess
+import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -86,7 +87,12 @@ class Workspace:
 
     def patch(self, changed: dict[str, str | None]) -> str:
         """A patch that `git apply` accepts in the user's own folder."""
-        repository = self.folder / "patch"
+        # Git makes its objects read-only, and Windows does not delete such files. So the folder stays if it must.
+        with tempfile.TemporaryDirectory(dir=self.folder, ignore_cleanup_errors=True) as folder:
+            return self._patch(changed, Path(folder))
+
+    def _patch(self, changed: dict[str, str | None], folder: Path) -> str:
+        repository = folder / "patch"
         shutil.copytree(self.source, repository)
         git = ["git", "-c", "core.autocrlf=false", "-c", "core.safecrlf=false", "-c", "user.name=modernizer"]
         git += ["-c", "user.email=modernizer@localhost", "-c", "commit.gpgsign=false", "-C", str(repository)]
@@ -97,7 +103,7 @@ class Workspace:
         run("init", "--quiet")
         run("add", "--all", "--force")
         run("commit", "--quiet", "--allow-empty", "--message", "original")
-        after = self.materialize(self.folder / "patched", changed)
+        after = self.materialize(folder / "patched", changed)
         for name, text in changed.items():
             if text is None:
                 (repository / name).unlink()
