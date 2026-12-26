@@ -8,14 +8,14 @@
 
 A difference is a problem of its own kind:
 
-- The model gets it as its last task, after errors, changed behavior and obsolete APIs. Some differences cannot be removed, and they must not use up the attempts for the rest. After the normal attempts it gets two more, only for edge cases, because they are found late. For these cases it also sees the original file.
+- The model gets it as its last task, after errors, changed behavior and obsolete APIs. Some differences cannot be removed, and they must not use up the attempts for the rest. After the normal attempts it gets two more, only for edge cases, because they are found late. For these cases it also sees the original file, and the notes about the breaking changes that were in it.
 - A change that removes a warning but adds a difference is undone.
 - It does not make the upgrade "incomplete". Code cannot know whether a weight can ever be NaN, so a person decides. The first sentence of the report names the difference, and the web app does not show the result in green.
 - No lesson is stored from a change in such a file.
 
 **Alternatives.** Asking the model for test inputs would find cases with more meaning, but it would test the model with its own blind spots. Checking all methods with a known breaking change, also unchanged ones, would report every cast in the solution. They stay in the list of places to check by hand.
 
-The first version had no extra attempts. In three runs with `qwen3:8b`, the check found differences in two. One run had no attempt left for them. In the other one, the model corrected around its own wrong line, which it kept, because it did not see the original code.
+The first version had no extra attempts. In three runs with `qwen3:8b`, the check found differences in two. One run had no attempt left for them. In the other one, the model corrected around its own wrong line, which it kept, because it did not see the original code. With the original code, it removed all differences in two of three runs of `samples/net6-bookings`, within the normal attempts. In two runs of `samples/net6-warehouse`, the extra attempts did not help, because the model did not know the name of a JSON option. A note names it now, and the notes about replaced code are no longer lost once that code is gone.
 
 **Consequences.** Every attempt that reaches this point costs three more small builds, about 25 seconds in the sample. The recorded fixes of `samples/net6-warehouse` were written by hand and counted as correct, but could not clone a product whose weight is NaN. The sample has one more recorded answer for that now.
 
