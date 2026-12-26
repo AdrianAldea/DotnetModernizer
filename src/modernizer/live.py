@@ -148,9 +148,11 @@ def _upgrade(settings: Settings, run: dict, activity: Activity, workspace_of: Ca
         changed = run["files"] or planned
         workspace = workspace_of()
         original = set(workspace.paths()) if changed else set()
+        edited = {path for entry in run["history"] for path in entry.get("edited", [])}
         for path, text in sorted(changed.items()):
             before = redact(workspace.read(path)) if path in original else ""
-            files.append({"path": path, "before": before, "after": redact(text or ""), "by_ai": path not in planned})
+            by_ai = path not in planned and path in edited
+            files.append({"path": path, "before": before, "after": redact(text or ""), "by_ai": by_ai})
     details = {key: run[key] for key in _UPGRADE_KEYS}
     return details | {
         "target": settings.target,

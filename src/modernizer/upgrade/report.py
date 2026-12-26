@@ -50,6 +50,8 @@ def describe(values: dict) -> dict:
     result = {"assessment": values.get("assessment"), "outcome": values.get("outcome", "")}
     result |= {key: values.get(key) or [] for key in ("problems", "history", "review", "remaining")}
     result |= {"usage": values.get("usage") or {}, "files": values.get("files") or {}}
+    if rewritten := values.get("rewritten"):
+        result["assessment"] = result["assessment"] | {"changes": result["assessment"]["changes"] + rewritten}
     result["review"] = [note for index, note in enumerate(result["review"]) if note not in result["review"][:index]]
     result["evidence"] = evidence(values) if result["outcome"] else ""
     result["baseline_note"] = (values.get("baseline") or {}).get("note", "")
@@ -91,7 +93,8 @@ def _place(item: dict) -> str:
 
 
 def write_report(workspace: Workspace, model: str, state: dict, out: Path) -> None:
-    run, assessment = describe(state), state["assessment"]
+    run = describe(state)
+    assessment = run["assessment"]
     out.mkdir(parents=True, exist_ok=True)
     files = state.get("files") or {}
     if run["outcome"] != "baseline_failed":
@@ -114,7 +117,7 @@ def write_report(workspace: Workspace, model: str, state: dict, out: Path) -> No
         lines += [f"{purpose}Apply it to your repository with `git apply upgrade.patch`, on a new branch."]
 
     lines += _list("Open problems", [_problem(item) for item in run["problems"]])
-    lines += _list("Project changes", [f"`{item['file']}`: {item['text']}" for item in assessment["changes"]])
+    lines += _list("Updated without AI", [f"`{item['file']}`: {item['text']}" for item in assessment["changes"]])
     packages = [f"{name}: {change['from']} to {change['to']}" for name, change in assessment["packages"].items()]
     lines += _list("Package updates", packages)
     lines += _code_changes(run["history"])

@@ -264,3 +264,37 @@ public class Cart
     assert methods["Shop.Cart+Line", "Text", "DateTime"]["literals"] == ["s:old", "s:new"]
     reasons = {key[1]: item["reason"] for key, item in methods.items() if item["reason"]}
     assert set(reasons) == {"Limit", "Echo", "Gone"} and "generic" in reasons["Echo"]
+
+
+async def test_calls_of_own_extension_methods_become_static_calls(sandbox):
+    before = """class A {
+    object M() => new[] {
+        list.MinBy(x => x.Size), // the smallest
+        list
+            .Where(x => x.Free) // only free ones
+            .MinBy<Spot, int>(
+                x => x.Size, other),
+        a.Chunk().MinBy(x => x.Parts.Chunk()),
+        list?.MinBy(x => 1),
+        other.MinBy(x => 2),
+    };
+}
+"""
+    after = """class A {
+    object M() => new[] {
+        Own.MinBy(list, x => x.Size), // the smallest
+        Own.MinBy<Spot, int>(list
+            .Where(x => x.Free) // only free ones
+            ,
+                x => x.Size, other),
+        Own.MinBy(Own.Chunk(a), x => Own.Chunk(x.Parts)),
+        list?.MinBy(x => 1),
+        other.MinBy(x => 2),
+    };
+}
+"""
+    calls = {f"A.cs:{line}:MinBy": "Own" for line in (3, 6, 8, 9)} | {"A.cs:8:Chunk": "Own", "B.cs:1:MinBy": "Own"}
+    async with Toolbox(sandbox) as tools:
+        files = {"A.cs": before, "B.cs": "class B { }"}
+        result = await tools.call("analysis", "call_own_methods", files=files, calls=calls)
+    assert result == {"files": {"A.cs": after}}

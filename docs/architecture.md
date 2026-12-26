@@ -15,6 +15,7 @@ Two workflows share the same tools, checkpoints, sandbox and web app. [Upgrade](
 | `upgrade/frameworks.py` | What the tool knows about versions, and which SDK runs them |
 | `upgrade/compare.py` | Decides what is wrong after an upgrade |
 | `upgrade/edges.py`, `upgrade/probe/` | Calls the methods that the model changed with edge cases, in both versions |
+| `upgrade/clashes.py` | Solves clashes between own extension methods and new ones in .NET, without a model |
 | `upgrade/repair.py` | Collects what the model gets to see, and checks its package changes |
 | `upgrade/fixer.py` | The recorded and the live model for fixes, and the check of every edit |
 | `upgrade/workspace.py` | Private copy of the solution, patch, encodings and line endings |
@@ -54,6 +55,7 @@ flowchart TD
 
 - **The old version is the specification.** Its test results, program output and HTTP responses are recorded before anything changes. It runs twice, so that values which change every time, such as timestamps, are not compared. The version number of .NET itself is ignored too.
 - **Known breaking changes** come from Roslyn rules in `BreakingChanges.cs`. They cover changes that still compile, because the compiler reports the others. Notes in `knowledge/upgrade/` explain each one, with the version that introduced it.
+- **Name clashes need no model.** If .NET has an extension method with the same name as one of the solution now, code turns the call into a static call of the own method ([ADR 23](adr/0023-solve-name-clashes-without-a-model.md)).
 - **A fix must improve the result.** If a change makes it worse, it is undone, and the model sees its edits together with what they caused. Building counts most, then the number of differences, then obsolete APIs.
 - **One bad edit does not cost the good ones.** If only some of the changed files do not compile, the change is tried once more without them ([ADR 17](adr/0017-keep-the-part-of-a-fix-that-builds.md)).
 - **Edge cases of changed methods are compared too.** Tests and output show only some values. So every method that the model changed is called with up to 400 made-up arguments, on the old and the new version. The model gets two extra attempts for the differences ([ADR 20](adr/0020-edge-cases-for-changed-methods.md)).

@@ -17,7 +17,7 @@ from langgraph.types import Command, RetryPolicy, interrupt
 
 from ..knowledge import KnowledgeBase
 from ..tools import Toolbox, ToolError
-from . import edges, frameworks, legacy, nuget, rules
+from . import clashes, edges, frameworks, legacy, nuget, rules
 from .assessment import Check, assess
 from .compare import (
     added_lines,
@@ -36,6 +36,7 @@ from .repair import add_usage, ask_for_fix, change_packages, new_packages, repea
 from .scan import scan
 from .workspace import Snapshot, Workspace
 
+_MAX_CLASH_ROUNDS = 5
 _API_RETRY = RetryPolicy(max_attempts=4, initial_interval=2.0)
 
 
@@ -48,7 +49,8 @@ class State(TypedDict, total=False):
     built: bool
     problems: list[dict]
     edges: dict  # what `edges.probe` compared: {"methods", "cases", "left_out"}
-    best: dict  # {"files", "problems", "built", "edges"}: where the next attempt starts
+    rewritten: list[dict]  # notes about code that rules changed because of a build error
+    best: dict  # {"files", "problems", "built", "edges", "rewritten"}: where the next attempt starts
     attempt: int
     history: Annotated[list[dict], operator.add]
     review: Annotated[list[dict], operator.add]  # of the changes that were kept
@@ -180,16 +182,37 @@ class _Steps:
         return not only_trades_errors(new["problems"], old["problems"], added)
 
     async def _check(self, state: State, files: dict[str, str | None]) -> dict:
-        """Build and run the new version with these files, and compare it with the old one."""
+        """Build and compare the new version. What code can solve alone is solved here and costs no attempt."""
+        current = await self._build_and_compare(state, files, state.get("rewritten") or [])
+        # A project is only compiled when those that it uses do, so more clashes can appear.
+        for _ in range(_MAX_CLASH_ROUNDS):
+            if current["built"]:
+                break
+            snapshot = Snapshot(self._workspace_of(), current["files"])
+            try:
+                changed, notes = await clashes.solve(current["problems"], snapshot, self._tools)
+            except ToolError:  # then it stays a problem for the model
+                break
+            if not changed:
+                break
+            notes = current["rewritten"] + [note for note in notes if note not in current["rewritten"]]
+            solved = await self._build_and_compare(state, current["files"] | changed, notes)
+            if not self._improves(solved, current):
+                break
+            current = solved
+        return current
+
+    async def _build_and_compare(self, state: State, files: dict[str, str | None], rewritten: list[dict]) -> dict:
         assessment, known = state["assessment"], state["baseline"]["outputs"]
         programs = [program | {"skip": str(index) not in known} for index, program in enumerate(assessment["programs"])]
         snapshot = Snapshot(self._workspace_of(), files)
         result = await self._run(snapshot, self._target, assessment, programs, restore=state["restore"])
         problems, compared = find_problems(result, state["baseline"], self._target), {}
-        if state["attempt"] and not blocking(problems):
+        if (state["attempt"] or rewritten) and not blocking(problems):
             compared = await self._check_edges(state, files)
             problems = compared.pop("problems") + problems
-        return {"files": files, "problems": problems, "built": result["built"], "edges": compared}
+        built = result["built"]
+        return {"files": files, "problems": problems, "built": built, "edges": compared, "rewritten": rewritten}
 
     async def _check_edges(self, state: State, files: dict[str, str | None]) -> dict:
         """Tests and output are right. Do the changed methods also give the old results for unusual values?"""
@@ -246,6 +269,7 @@ class _Steps:
             "explanation": proposal.explanation,
             "edited": sorted(changed),
             "edits": [edit.model_dump() for edit in proposal.edits],
+            "packages": [package.model_dump() for package in proposal.packages],
             "reasons": rejected or ([] if changed else ["The proposal contains no change"]),
             "skipped": skipped,
             "repeated": bool(same or applied.present) and not changed,
