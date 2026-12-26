@@ -14,6 +14,7 @@ Two workflows share the same tools, checkpoints, sandbox and web app. [Upgrade](
 | `upgrade/legacy.py`, `upgrade/classic.py` | Plan for .NET Framework solutions, and conversion of old project files |
 | `upgrade/frameworks.py` | What the tool knows about versions, and which SDK runs them |
 | `upgrade/compare.py` | Decides what is wrong after an upgrade |
+| `upgrade/edges.py`, `upgrade/probe/` | Calls the methods that the model changed with edge cases, in both versions |
 | `upgrade/repair.py` | Collects what the model gets to see, and checks its package changes |
 | `upgrade/fixer.py` | The recorded and the live model for fixes, and the check of every edit |
 | `upgrade/workspace.py` | Private copy of the solution, patch, encodings and line endings |
@@ -45,6 +46,9 @@ flowchart TD
     F --> G{Allowed?}
     G -- no --> F
     G -- yes --> V
+    V -- same tests and output after a fix --> E[Call the changed methods with edge cases, in both versions]
+    E -- other results --> F
+    E -- same results or no attempts left --> R
     V -- no problems or no attempts left --> R[Scan again, write patch and report]
 ```
 
@@ -52,6 +56,7 @@ flowchart TD
 - **Known breaking changes** come from Roslyn rules in `BreakingChanges.cs`. They cover changes that still compile, because the compiler reports the others. Notes in `knowledge/upgrade/` explain each one, with the version that introduced it.
 - **A fix must improve the result.** If a change makes it worse, it is undone, and the model sees its edits together with what they caused. Building counts most, then the number of differences, then obsolete APIs.
 - **One bad edit does not cost the good ones.** If only some of the changed files do not compile, the change is tried once more without them ([ADR 17](adr/0017-keep-the-part-of-a-fix-that-builds.md)).
+- **Edge cases of changed methods are compared too.** Tests and output show only some values. So every method that the model changed is called with up to 400 made-up arguments, on the old and the new version ([ADR 20](adr/0020-edge-cases-for-changed-methods.md)).
 - **The model works with limits.** It can read files, replace exact text in source files and choose an existing version of a package that is already used. It cannot change project files, hide warnings, or touch tests that compile.
 
 ### .NET Framework
@@ -74,6 +79,8 @@ flowchart LR
 | Report says | Meaning |
 |---|---|
 | Behaves like the old version in *n* tests and *m* output lines | Exactly these were compared, and they are equal |
+| So did *n* changed methods in *m* edge cases | The methods that the model changed gave the same results for made-up arguments. "Not compared" names the methods that could not be called |
+| Changed methods gave other results in edge cases | Tests and output are equal, but the listed calls are not. Decide whether such values can occur |
 | Behavior was NOT compared | It builds. There were no tests or checks |
 | Behaves differently | It builds, but the listed differences remain |
 | Check these places yourself | Known breaking changes that are still in the code |
@@ -87,6 +94,7 @@ flowchart LR
 - `project.json`, web site projects without a project file, and COM references are not converted.
 - Git for Windows can give new files Windows line endings when you apply `upgrade.patch`, because its setting `core.autocrlf` is usually on.
 - Programs run with the culture en-US. A narrow space (U+202F) before AM and PM counts as a normal space, because it comes from the language data of the system.
+- Edge cases are only tried for methods that the model changed, one call at a time. Methods that are generic or need a type such as `HttpClient` are left out. A private method can differ without anybody noticing it from outside. After an upgrade from .NET Framework, a difference can also come from Mono.
 - NuGet feeds that need a login do not work yet.
 - Tests on Microsoft.Testing.Platform, which TUnit and new xUnit projects can use, write no TRX file. They count as "not compared".
 - Packages that do not follow the .NET version stay as they are. The model may change them only when they cause an error.

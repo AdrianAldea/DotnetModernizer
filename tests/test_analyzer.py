@@ -199,3 +199,52 @@ async def test_projects_are_analyzed_separately(sandbox):
 
 def test_unchanged_code_is_not_reported(changes):
     assert [item for item in changes if item["file"] == "Unchanged.cs"] == []
+
+
+async def test_changed_methods_are_found_without_formatting_and_comments(sandbox):
+    before = """
+namespace Shop;
+public class Cart
+{
+    private static readonly int Limit = 5;
+    public Cart(int size) { Size = size; }
+    public int Size { get; }
+    public int Twice => Size * 2;
+    public int Same(int a) { return a; }
+    public int Add(int a) => a + 1;
+    public int Add(int? a, string[] b) => 1;
+    public T Echo<T>(T a) => a;
+    public void Gone() { }
+    public class Line { public string Text(System.DateTime day) => "old"; }
+}
+"""
+    after = before
+    for old, new in {
+        "= 5": "= 6",
+        "Size = size": "Size = size + 1",
+        "Size * 2": "Size + Size",
+        "{ return a; }": "{\n // the same\n return a;\n }",
+        "a + 1": "a + 10",
+        "=> 1": "=> 2",
+        "=> a;": "=> (a);",
+        "public void Gone() { }": "public void New() { }",
+        '"old"': '"new"',
+    }.items():
+        after = after.replace(old, new)
+    async with Toolbox(sandbox) as tools:
+        found = await tools.call("analysis", "changed_methods", before={"C.cs": before}, after={"C.cs": after})
+    methods = {(item["type"], item["name"], *item["parameters"]): item for item in found["methods"]}
+    assert set(methods) == {
+        ("Shop.Cart", "Limit"),
+        ("Shop.Cart", ".ctor", "Int32"),
+        ("Shop.Cart", "get_Twice"),
+        ("Shop.Cart", "Add", "Int32"),
+        ("Shop.Cart", "Add", "Nullable`1", "String[]"),
+        ("Shop.Cart", "Echo", "T"),
+        ("Shop.Cart", "Gone"),
+        ("Shop.Cart+Line", "Text", "DateTime"),
+    }
+    assert methods["Shop.Cart", "Add", "Int32"]["literals"] == ["n:1", "n:10"]
+    assert methods["Shop.Cart+Line", "Text", "DateTime"]["literals"] == ["s:old", "s:new"]
+    reasons = {key[1]: item["reason"] for key, item in methods.items() if item["reason"]}
+    assert set(reasons) == {"Limit", "Echo", "Gone"} and "generic" in reasons["Echo"]

@@ -108,6 +108,8 @@ The model can also run on your own PC, see [local models](#local-models-with-oll
 
 `samples/net6-bookings` has unit tests and no recorded answers. .NET 8 changes nothing there. On .NET 10, one test fails, and the report names it.
 
+**Methods that the AI changed are also called with edge cases**, such as zero, NaN, empty texts and very large numbers, on the old and the new version. Tests and output miss some mistakes that this finds. The report shows each call with another result. Whether such a value can occur in your program is for you to decide.
+
 **If nothing can be compared, the report says that the result only compiles.** Programs run without network, so checks that need a database or another service cannot work.
 
 ### .NET Framework
@@ -188,7 +190,7 @@ The report of a live run also lists the model calls, tokens and model seconds.
 | `samples/net6-warehouse` | same behavior, 5 attempts, 2.3 min | behaves differently, 5 attempts |
 | LibraryDesk, a console program that is not in this repository | same behavior, 5 attempts, 5 min | behaves differently, 5 attempts |
 
-  "Same behavior" means equal output and test results, and no obsolete API left. The times are model time (Ollama 0.40, AMD RX 7900 XT with 20 GB). Each run was repeated once with an identical result, because the temperature is 0, so these are six results and not twelve. The workflow was improved while looking at two of the three projects, and all three were made to contain known breaking changes, so expect less on your own code. Equal output is also not proof: in `net6-bookings`, `qwen3:8b` returned -1 where .NET 6 gave the smallest integer, and no test noticed. Review every change.
+  "Same behavior" means equal output and test results, and no obsolete API left. The times are model time (Ollama 0.40, AMD RX 7900 XT with 20 GB). Each run was repeated once with an identical result, because the temperature is 0, so these are six results and not twelve. The workflow was improved while looking at two of the three projects, and all three were made to contain known breaking changes, so expect less on your own code. Equal output is also not proof: in `net6-bookings`, `qwen3:8b` returned -1 where .NET 6 gave the smallest integer, and no test noticed. The tool now compares edge cases of changed methods and finds this one, but these runs were made before and have not been repeated. Review every change.
 - **AI rewrites: five runs with the same model.** Three on `samples/legacy-payroll` passed 3, 2 and 3 of 6 files, in 7 to 17 minutes. Two on `samples/legacy-orders` were made before:
 
 | `qwen3:8b` on Ollama 0.40, up to 3 attempts per file | Run 1 | Run 2 |

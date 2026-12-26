@@ -19,13 +19,13 @@ from modernizer.servers.solution import (
     parse_trx,
     unreachable_source,
 )
-from modernizer.upgrade import compare, frameworks, nuget, rules
+from modernizer.upgrade import compare, edges, frameworks, nuget, rules
 from modernizer.upgrade.assessment import Config, find_targets
 from modernizer.upgrade.compare import expectations, find_problems, is_better, without_errors
 from modernizer.upgrade.fixer import Edit, LiveFixer, PackageChange, Proposal, create_fixer, guard
 from modernizer.upgrade.graph import frameworks_to_run
 from modernizer.upgrade.repair import change_packages, earlier_attempts, repeated, why_not_add, with_code
-from modernizer.upgrade.report import group_findings
+from modernizer.upgrade.report import evidence, group_findings
 from modernizer.upgrade.scan import compiled_together
 from modernizer.upgrade.workspace import Snapshot, Workspace
 
@@ -572,6 +572,18 @@ def test_when_a_change_is_kept():
     assert not is_better([problem("x") | {"line": 7}], True, [problem("x")], True), "it had no effect"
 
 
+def test_a_changed_edge_case_is_better_than_a_failed_test_and_worse_than_a_warning():
+    edge, failed, warning = problem("e", "edge", count=50), problem("x"), problem("o", "obsolete")
+    assert is_better([edge], True, [failed], True), "finding edge cases is only possible when the tests pass"
+    assert not is_better([failed], True, [edge], True)
+    assert not is_better([edge], True, [warning], True), "a warning is no reason to change a result"
+    assert is_better([edge | {"count": 3}], True, [edge], True)
+    assert compare.next_to_solve([edge, failed, warning]) == [failed]
+    assert compare.next_to_solve([edge, warning]) == [warning], "edge cases may not have a solution"
+    assert compare.next_to_solve([edge]) == [edge]
+    assert compare.blocking([edge, warning]) == []
+
+
 def test_only_files_that_do_not_compile_are_taken_back():
     before = {"App.csproj": "new", "B.cs": "b1"}
     after = before | {"A.cs": "a2", "B.cs": "b2", "C.cs": "c2"}
@@ -594,6 +606,119 @@ def test_only_files_that_do_not_compile_are_taken_back():
     }
     for reason, (files, problems) in inseparable.items():
         assert without_errors(before, files, problems, known) == (before, []), reason
+
+
+# --- Edge cases
+
+METHOD = {"file": "src/Shop/Cart.cs", "line": 7, "type": "Shop.Cart+Line", "name": "get_Total"}
+METHOD |= {"parameters": [], "literals": ["n:5", "s:a\0b"], "reason": ""}
+PROJECTS = {"src/Shop/Shop.csproj": "<TargetFrameworks>net48;net8.0</TargetFrameworks>"}
+
+
+async def probe_with(old_rounds, new_lines, methods=(METHOD,), old_version=8):
+    """Run `edges.probe` with programs that print these lines. Return what it found and what it started."""
+    started = []
+
+    def side(version, rounds):
+        async def run(files, targets, programs):
+            started.append((files, targets, programs))
+            return {"rounds": [{"programs": {"0": {"lines": lines}}} for lines in rounds]}
+
+        return edges.Side(version, PROJECTS, run)
+
+    return await edges.probe(list(methods), side(old_version, old_rounds), side(10, [new_lines])), started
+
+
+async def test_other_results_in_edge_cases_are_a_problem():
+    old = ["T(1) => 1", "T(0) => -5", "T(2) => 2", "T(3) => 7", "T(9) => did not finish"]
+    again = [*old[:3], "T(3) => 8", "T(9) => did not finish"]
+    found, started = await probe_with([old, again], ["T(1) => 1", "T(0) => -1", "T(2) => ", "T(3) => 9", "T(9) => 1"])
+    (problem,) = found["problems"]
+    assert (found["methods"], found["cases"], found["left_out"]) == (1, 3, [])
+    assert (problem["kind"], problem["file"], problem["line"], problem["count"]) == ("edge", METHOD["file"], 7, 2)
+    title, *shown = problem["message"].splitlines()
+    assert title.startswith("Cart.Line.Total was changed") and title.endswith("in 2 of 3 edge cases:")
+    assert shown == [
+        "T(0) before: -5 | now: -1",
+        "T(2) before: 2 | now: the program ended",
+    ]
+    files, targets, (program,) = started[0]
+    assert targets == [f"{edges.FOLDER}/0/Probe.csproj"] and "../../src/Shop/Shop.csproj" in files[targets[0]]
+    assert "<TargetFramework>net8.0<" in files[targets[0]]
+    assert program["args"][:3] == ["Shop.Cart+Line", "get_Total", ""] and program["args"][5:] == ["n:5"]
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "reason"),
+    [
+        (["! it needs a value of the type Socket"], ["! it needs"], "it needs a value of the type Socket"),
+        ([], [], "they could not be run here"),
+        (["T(1) => 1"], [], "they could not be run here"),
+        (["T(null) => threw because of null"], ["T(null) => threw because of null"], "no call gave a result"),
+        (["T(1) => 1"], ["T(2) => 2"], "no call gave a result"),
+    ],
+)
+async def test_edge_cases_that_were_not_compared_are_named(old, new, reason):
+    found, _ = await probe_with([old, old], new)
+    assert (found["methods"], found["cases"], found["problems"]) == (0, 0, [])
+    assert found["left_out"][0].startswith(f"Edge cases of Cart.Line.Total, because {reason}")
+
+
+async def test_methods_that_cannot_be_called_do_not_start_anything():
+    generic = METHOD | {"reason": "it is generic"}
+    elsewhere = METHOD | {"file": "tools/Other.cs"}
+    found, started = await probe_with([], [], [generic, elsewhere])
+    assert started == []
+    assert [text.partition("because ")[2] for text in found["left_out"]] == [
+        "it is generic",
+        "its project was not found",
+    ]
+    found, ((_, _, programs), _) = await probe_with([[], []], [], [METHOD] * (edges.MAX_METHODS + 1))
+    assert len(programs) == edges.MAX_METHODS
+    assert f"only {edges.MAX_METHODS} methods are checked" in found["left_out"][0]
+
+
+def test_every_file_finds_its_project():
+    projects = {"src/A/A.csproj": "", "src/A/B/B.csproj": '<Compile Include="..\\..\\Shared\\Money.cs" />'}
+    assert edges.owner_of("src/A/B/x.cs", projects) == "src/A/B/B.csproj"
+    assert edges.owner_of("src/A/x.cs", projects) == "src/A/A.csproj"
+    assert edges.owner_of("src/Shared/Money.cs", projects) == "src/A/B/B.csproj", "it is linked"
+    assert edges.owner_of("src/AB/x.cs", projects) == ""
+    assert edges.owner_of("any/x.cs", {"App.csproj": ""}) == "App.csproj"
+
+
+@pytest.mark.parametrize(
+    ("framework", "version", "expected"),
+    [
+        ("net6.0", 6, "net6.0"),
+        ("net6.0-windows", 6, "net6.0-windows"),
+        ("netstandard2.0", 6, "net6.0"),
+        ("netstandard2.0; netcoreapp3.1", 3.1, "netcoreapp3.1"),
+        ("net472", 0, "net472"),
+        ("netstandard2.0", 0, "net48"),
+    ],
+)
+def test_the_probe_can_use_every_project(framework, version, expected):
+    texts = {"A.csproj": f"<TargetFrameworks>{framework}</TargetFrameworks>"}
+    assert edges.framework_for("A.csproj", texts, version) == expected
+
+
+def test_long_results_are_cut_around_the_difference():
+    before, now = edges._shorten("x" * 1000 + "OLD" + "y" * 1000, "x" * 1000 + "NEW" + "y" * 1000)
+    assert "OLD" in before and "NEW" in now and len(before) < 250
+    assert edges._shorten("a", "b") == ("a", "b")
+
+
+def test_the_evidence_names_edge_cases():
+    state = {"outcome": "upgraded", "built": True, "problems": []}
+    state["baseline"] = {"tests": {"A": "Passed"}, "outputs": {}}
+    state["edges"] = {"methods": 2, "cases": 300, "left_out": []}
+    assert evidence(state) == (
+        "It builds and behaves like the old version in 1 test. So did 2 changed methods in 300 edge cases."
+    )
+    different = evidence(state | {"problems": [problem("x", "edge")]})
+    assert different.endswith("in 1 test. But 1 changed method gave other results in edge cases.")
+    assert evidence(state | {"problems": [problem("x")]}) == "It builds, but it behaves differently. Compared: 1 test."
 
 
 def test_the_model_sees_what_became_of_its_edits():

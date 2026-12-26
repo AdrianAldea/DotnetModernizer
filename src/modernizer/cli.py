@@ -73,6 +73,7 @@ _STEPS = {
     "assessing": "Reading the solution",
     "baseline": "Running the old version twice, to learn what it does",
     "verifying": "Building and comparing the new version",
+    "probing": "Calling the changed methods with edge cases, in both versions",
     "fixing": "Looking for a fix",
     "finishing": "Checking what remains",
 }

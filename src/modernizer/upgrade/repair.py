@@ -10,7 +10,7 @@ from pathlib import PurePosixPath
 from ..knowledge import KnowledgeBase
 from ..policy import redact
 from . import rules
-from .compare import blocking
+from .compare import next_to_solve
 from .fixer import Fixer, PackageChange, Proposal
 from .legacy import Lookup
 from .workspace import SOURCE_SUFFIXES, Snapshot
@@ -31,8 +31,7 @@ async def ask_for_fix(
     `findings` are the known breaking changes that are in the code now.
     """
     assessment = state["assessment"]
-    # Obsolete APIs can wait. Together with a real defect, small models mix the two up and break both.
-    problems = blocking(state["problems"]) or state["problems"]
+    problems = next_to_solve(state["problems"])
     request = {
         "upgrade": rules.describe_path(assessment["source"], assessment["target"]),
         "attempt": attempt,

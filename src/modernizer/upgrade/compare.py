@@ -170,7 +170,16 @@ def _differences(before: dict, lines: list[str], old_version: int, new_version: 
 
 
 def blocking(problems: list[dict]) -> list[dict]:
-    return [item for item in problems if item["kind"] != "obsolete"]
+    """Errors and changed behavior. Obsolete APIs still work, and a person decides whether an edge case can happen."""
+    return [item for item in problems if item["kind"] in ("error", "behavior")]
+
+
+def next_to_solve(problems: list[dict]) -> list[dict]:
+    """One kind of problem at a time, because small models mix them up and break both.
+
+    Edge cases come last. Some cannot be solved, and they must not use up the attempts for the rest.
+    """
+    return blocking(problems) or [item for item in problems if item["kind"] == "obsolete"] or problems
 
 
 def _without_places(problems: list[dict]) -> list[tuple]:
@@ -189,8 +198,10 @@ def is_better(new: list[dict], new_built: bool, old: list[dict], old_built: bool
     if new and _without_places(new) == _without_places(old):
         return False  # a guess without any effect would only hide the original code from the next attempt
 
-    def size(problems: list[dict]) -> tuple[int, int]:
-        return sum(item["count"] for item in blocking(problems)), len(problems)
+    def size(problems: list[dict]) -> tuple[int, int, int]:
+        """Edge cases are only checked when tests and output are right, so finding some is no step back then."""
+        edges = sum(item["count"] for item in problems if item["kind"] == "edge")
+        return sum(item["count"] for item in blocking(problems)), edges, len(problems)
 
     return size(new) <= size(old)
 

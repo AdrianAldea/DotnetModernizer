@@ -1,0 +1,17 @@
+{
+  "explanation": "JSON refuses weights that are NaN or infinite unless it is told to write them, and it copies null instead of refusing it. BinaryFormatter did the opposite in both cases.",
+  "read": [],
+  "edits": [
+    {
+      "file": "src/Warehouse/ProductCloner.cs",
+      "old": "using System.Text.Json;",
+      "new": "using System.Text.Json;\nusing System.Text.Json.Serialization;"
+    },
+    {
+      "file": "src/Warehouse/ProductCloner.cs",
+      "old": "    public Product Clone(Product product)\n    {\n        var json = JsonSerializer.SerializeToUtf8Bytes(product);\n        return JsonSerializer.Deserialize<Product>(json)!;\n",
+      "new": "    private static readonly JsonSerializerOptions Options =\n        new() { NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals };\n\n    public Product Clone(Product product)\n    {\n        ArgumentNullException.ThrowIfNull(product);\n        var json = JsonSerializer.SerializeToUtf8Bytes(product, Options);\n        return JsonSerializer.Deserialize<Product>(json, Options)!;\n"
+    }
+  ],
+  "packages": []
+}

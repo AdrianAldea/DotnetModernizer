@@ -46,7 +46,8 @@ async def test_6_to_10_keeps_the_behavior(tmp_path, sdks):
     store = RunStore(tmp_path / "home")
     run, out = await upgrade(store, SAMPLE, tmp_path / "out", 10)
     assert run["outcome"] == "upgraded"
-    assert run["evidence"] == "It builds and behaves like the old version in 8 output lines of 2 programs."
+    same = r"It builds and behaves like the old version in 8 output lines of 2 programs\. "
+    assert re.fullmatch(same + r"So did 5 changed methods in \d{3} edge cases\.", run["evidence"])
     assert {item["id"] for item in run["assessment"]["findings"]} == {
         "binary-formatter",
         "documents-folder",
@@ -56,6 +57,10 @@ async def test_6_to_10_keeps_the_behavior(tmp_path, sdks):
     # The second recorded answer uses SHA256. The compiler accepts that, but the hashes would be different.
     second = next(entry for entry in run["history"] if entry["attempt"] == 2 and entry["event"] == "kept")
     assert "before: Hash: tM8+QPuj" in second["problems"][0]["message"]
+    # The third one is right in all output, but it cannot clone a weight that is no number.
+    third = next(entry for entry in run["history"] if entry["attempt"] == 3 and entry["event"] == "kept")
+    assert [item["kind"] for item in third["problems"]] == ["edge"]
+    assert "WeightInGrams = NaN) | now: threw ArgumentException" in third["problems"][0]["message"]
     assert "HashAlgorithmName.SHA1" in (out / "solution/src/Warehouse/PasswordHasher.cs").read_text()
     assert before == {path: path.read_bytes() for path in SAMPLE.rglob("*") if path.is_file()}, "the original changed"
     assert "SHA1" in store.lessons(store.load(store.list()[0])).read_text()
@@ -218,6 +223,129 @@ async def test_a_file_that_does_not_compile_does_not_cost_the_rest_of_the_fix(tm
     assert earlier["not_applied"] == ["Program.cs: `old` appears 0 times instead of once"]
     assert "MD5 hash = 1" in earlier["caused"][0]["code_line"]
     assert "(int)big" in fixer.requests[1]["known_breaking_changes_in_this_code"][0]["code_line"]
+
+
+ZOO = """using System.Globalization;
+namespace Zoo;
+public interface IClock { DateTime Now { get; } }
+public class FixedClock : IClock { public DateTime Now => new(2024, 2, 29); }
+public record Item(string Name, List<double> Prices, Item? Parent);
+public class Shop
+{
+    private readonly IClock _clock;
+    public Shop(IClock clock) { _clock = clock; }
+    public int Count { get; private set; }
+    public string Day => /**/ _clock.Now.AddDays(Count).ToString("d", CultureInfo.InvariantCulture);
+    public void Add(int number) { Count += /**/ number; }
+    private static double Sum(Item item) => /**/ item.Prices.Sum();
+    public bool TryRead(string text, out int value) => /**/ int.TryParse(text, out value);
+    public async Task<string> Later(string text) { await Task.Yield(); return /**/ text.Trim(); }
+    public static string[] Split(string text) => /**/ text.Split(',');
+    public static long Endless(long n) { while (n == 2) { } return /**/ n; }
+    public static int Deep(int n) => n == 100 ? Deep(n) + 1 : /**/ n;
+    public static int Exit(int n) { if (n == 100) Environment.Exit(3); return /**/ n; }
+    public static int Boundary(int n) => /**/ n > 7331 ? 1 : 0;
+    public static Guid Random() => /**/ Guid.NewGuid();
+    public static T Same<T>(T value) => /**/ value;
+    public static bool Send(HttpClient client) => /**/ client != null;
+    public static int Untouched(int n) => n;
+}
+"""
+
+
+async def test_changed_methods_are_called_with_edge_cases(tmp_path, sdks):
+    """The first fix makes the output right again and changes four other results on the way."""
+    sdks("8.0", "10.0")
+    project = write(
+        tmp_path / "app",
+        {
+            "App.csproj": CONSOLE.format(items=""),
+            "Program.cs": "Console.WriteLine(Cast.ToInt(double.Parse(args[0])));\n",
+            "Cast.cs": "public static class Cast\n{\n    public static int ToInt(double value) => (int)value;\n}\n",
+            "Zoo.cs": ZOO,
+        },
+    )
+    wrong = {
+        "/**/ number": "Math.Max(number, 0)",
+        "/**/ int.TryParse(text, out value)": "int.TryParse(text, NumberStyles.Any, null, out value)",
+        "/**/ text.Split(',')": "text.Split(',', StringSplitOptions.RemoveEmptyEntries)",
+        "/**/ n > 7331": "n >= 7331",
+    }
+    changed = ZOO
+    for old, new in wrong.items():
+        changed = changed.replace(old, new)
+    changed = re.sub(r"/\*\*/ ([^;]+);", r"(\1);", changed)
+    first = proposal(
+        ("Cast.cs", "(int)value", "value > int.MaxValue ? int.MinValue : (int)value"), ("Zoo.cs", ZOO, changed)
+    )
+    second = proposal(
+        (
+            "Cast.cs",
+            "value > int.MaxValue ? int.MinValue",
+            "!(value is >= int.MinValue and <= int.MaxValue) ? int.MinValue",
+        ),
+        ("Zoo.cs", changed, ZOO),
+    )
+    fixer = Scripted(first, second)
+    state = await run_graph(tmp_path, project, fixer=fixer, checks=[{"project": "App.csproj", "args": ["1e12"]}])
+
+    asked = "\n".join(item["message"] for item in fixer.requests[1]["problems"])
+    assert {item["kind"] for item in fixer.requests[1]["problems"]} == {"edge"}
+    assert "Cast.ToInt(NaN) before: -2147483648 | now: 0" in asked
+    assert 'Add(-1) before: null, object is now Shop(Count = -1, Day = "02/28/2024") | now: null' in asked
+    assert 'TryRead("1,5", out) before: false, argument is now 0 | now: true, argument is now 15' in asked
+    assert 'Shop.Split("a,b,,c") before: ["a", "b", "", "c"] | now: ["a", "b", "c"]' in asked
+    assert "Shop.Boundary(7331) before: 0 | now: 1" in asked, "the numbers in the code are tried too"
+    assert len(fixer.requests[1]["problems"]) == 5, "the other methods still do the same"
+
+    history = {entry["attempt"]: entry for entry in state["history"] if entry["event"] == "kept"}
+    assert [len(history[attempt]["problems"]) for attempt in (1, 2)] == [5, 0]
+    assert re.search(r"So did 1 changed method in \d+ edge cases\.$", evidence(state))
+
+
+async def test_methods_that_cannot_be_probed_are_named(tmp_path, sdks):
+    sdks("8.0", "10.0")
+    files = {
+        "App.csproj": CONSOLE.format(items=""),
+        "Program.cs": "Console.WriteLine((int)double.Parse(args[0]));\n",
+        "Zoo.cs": ZOO,
+    }
+    fix = "double.Parse(args[0]) is var big && big <= int.MaxValue ? (int)big : int.MinValue"
+    changed = re.sub(r"/\*\*/ ([^;]+);", r"(\1);", ZOO)
+    fixer = Scripted(proposal(("Program.cs", "(int)double.Parse(args[0])", fix), ("Zoo.cs", ZOO, changed)))
+    checks = [{"project": "App.csproj", "args": ["1e12"]}]
+    state = await run_graph(tmp_path, write(tmp_path / "app", files), fixer=fixer, checks=checks)
+    assert state["problems"] == [], "calls that hang or end the program do the same in both versions"
+    assert state["edges"]["methods"] == 10
+    assert sorted(state["edges"]["left_out"]) == [
+        "Edge cases of Program, because it is the start of the program",
+        "Edge cases of Shop.Random, because no call gave a result that can be compared",
+        "Edge cases of Shop.Same, because it is generic",
+        "Edge cases of Shop.Send, because it needs a value of the type HttpClient, which cannot be made up",
+    ]
+
+
+@pytest.mark.parametrize("source", ["2.1", "3.1", "framework"])
+async def test_edge_cases_run_on_old_versions(tmp_path, sdks, source):
+    """The program that calls the methods must also compile with old SDKs, and run on Mono."""
+    sdks(source, "10.0")
+    names = {"2.1": "netcoreapp2.1", "3.1": "netcoreapp3.1", "framework": "net48"}
+    text = CONSOLE.format(items="").replace("net8.0", names[source])
+    text = text.replace("<ImplicitUsings>enable</ImplicitUsings>", "")
+    code = """using System;
+public static class Program
+{
+    public static void Main() { Console.WriteLine(Grams(1e12)); }
+    public static int Grams(double weight) { return (int)weight; }
+}
+"""
+    project = write(tmp_path / "app", {"App.csproj": text, "Program.cs": code})
+    fix = proposal(("Program.cs", "return (int)weight", "return weight > int.MaxValue ? int.MinValue : (int)weight"))
+    state = await run_graph(tmp_path, project, fixer=Scripted(fix), max_attempts=1)
+    (problem,) = state["problems"]
+    assert problem["kind"] == "edge", state["edges"]
+    assert "Program.Grams(NaN) before: -2147483648 | now: 0" in problem["message"]
+    assert "-1.0" not in problem["message"], "ordinary numbers have the same text in every version"
 
 
 async def test_a_fix_that_is_already_in_the_file_is_not_an_attempt_at_the_rest(tmp_path, sdks):
@@ -533,9 +661,13 @@ async def test_a_framework_solution_moves_to_modern_net(tmp_path, sdks, configur
     store = RunStore(tmp_path / "home")
     run, out = await upgrade(store, project, tmp_path / "out", 10)
     assert run["outcome"] == "upgraded", run["problems"]
-    assert run["evidence"] == "It builds and behaves like the old version in 12 output lines of 1 program.", run[
-        "baseline_note"
-    ]
+    assert run["evidence"] == (
+        "It builds and behaves like the old version in 12 output lines of 1 program. "
+        "But 3 changed methods gave other results in edge cases."
+    )
+    # The recorded fixes repair the output, but numbers are still rounded in the new way elsewhere.
+    names = {item["message"].partition(" was changed")[0] for item in run["problems"]}
+    assert names == {"Exporter.Encode", "Exporter.Export", "Money.Label"}
     assert {"delegate-begin-invoke", "code-pages", "number-format", "number-rounding"} == {
         item["id"] for item in run["assessment"]["findings"]
     }
