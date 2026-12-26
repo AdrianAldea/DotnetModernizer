@@ -14,7 +14,7 @@ from .dotnet import BUILD_FAILED, SandboxError, compiler_errors, dotnet
 
 server = MCPServer("modernizer-analysis")
 _ANALYZER = Path(__file__).parent / "analyzer"
-_ANALYZER_FILES = ("Analyzer.cs", "BreakingChanges.cs", "ChangedMethods.cs", "Analyzer.csproj")
+_ANALYZER_FILES = ("Analyzer.cs", "BreakingChanges.cs", "ChangedMethods.cs", "OwnMethods.cs", "Analyzer.csproj")
 
 SQL_RISKS = {
     "identity": (r"\bIDENTITY\s*\(", "IDENTITY column"),
@@ -105,6 +105,15 @@ async def changed_methods(before: dict[str, str], after: dict[str, str]) -> dict
     See ChangedMethod in analyzer/ChangedMethods.cs for the fields.
     """
     return {"methods": await _analyzer({"before": before, "after": after}, "Analyzer.dll changes", 60)}
+
+
+@server.tool()
+async def call_own_methods(files: dict[str, str], calls: dict[str, str]) -> dict[str, Any]:
+    """Turn calls of extension methods into calls of the static method: `a.B(c)` becomes `Own.B(a, c)`.
+
+    `calls` names the class for each call, as {"A.cs:12:MinBy": "Own"}. Returns {"files": the files that changed}.
+    """
+    return {"files": await _analyzer({"files": files, "calls": calls}, "Analyzer.dll calls", 60)}
 
 
 @server.tool()

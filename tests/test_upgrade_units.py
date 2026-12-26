@@ -19,14 +19,14 @@ from modernizer.servers.solution import (
     parse_trx,
     unreachable_source,
 )
-from modernizer.upgrade import compare, edges, frameworks, nuget, rules
+from modernizer.upgrade import clashes, compare, edges, frameworks, nuget, rules
 from modernizer.upgrade.assessment import Config, find_targets
 from modernizer.upgrade.compare import expectations, find_problems, is_better, without_errors
 from modernizer.upgrade.fixer import Edit, LiveFixer, PackageChange, Proposal, create_fixer, guard
 from modernizer.upgrade.graph import frameworks_to_run
 from modernizer.upgrade.repair import ask_for_fix, change_packages, earlier_attempts, repeated, why_not_add, with_code
 from modernizer.upgrade.report import evidence, group_findings
-from modernizer.upgrade.scan import compiled_together
+from modernizer.upgrade.scan import compiled_together, without_solved
 from modernizer.upgrade.workspace import Snapshot, Workspace
 
 ROOT = Path(__file__).parents[1]
@@ -612,6 +612,39 @@ def test_an_edit_that_only_trades_errors_is_no_progress():
     for reason, new in progress.items():
         assert not compare.only_trades_errors(new, old, added), reason
     assert not compare.only_trades_errors([error("not valid", 3)], [*old, error("x", 9)], added), "fewer errors"
+
+
+def test_a_change_that_the_settings_solve_is_not_reported_any_more():
+    def left(setup):
+        found = [{"id": "mvc-dates"}, {"id": "mvc-json-numbers"}, {"id": "mvc-routing"}]
+        code = {"DayController.cs": "public object Get(DateTime day) => day;", "Startup.cs": setup}
+        return [item["id"] for item in without_solved(found, code)]
+
+    dates = "options.ModelBinderProviders.RemoveType<DateTimeModelBinderProvider>();"
+    numbers = "options.JsonSerializerOptions.NumberHandling = JsonNumberHandling.Strict;"
+    assert left("services.AddControllers();") == ["mvc-dates", "mvc-json-numbers", "mvc-routing"]
+    assert left(dates) == ["mvc-json-numbers", "mvc-routing"]
+    assert left(numbers) == ["mvc-dates", "mvc-routing"]
+    assert left(numbers.replace("Strict", "AllowReadingFromString")) == left("")
+
+
+def test_only_a_clash_with_one_own_method_is_solved_by_code():
+    def ambiguous(*methods, code="CS0121"):
+        names = " and ".join(f"'{method}'" for method in methods)
+        return problem(f"The call is ambiguous between the following methods or properties: {names}", "error") | {
+            "code": code
+        }
+
+    dotnet = "System.Linq.Enumerable.MinBy<TSource, TKey>(IEnumerable<TSource>, System.Func<TSource, TKey>)"
+    own = "Shop.Lists.MinBy<T, TKey>(System.Collections.Generic.IEnumerable<T>, System.Func<T, TKey>)"
+    assert clashes.own_method(ambiguous(dotnet, own)) == ("Shop.Lists", "MinBy")
+    assert clashes.own_method(ambiguous("Lists.Order(string)", "System.Linq.Enumerable.Order(string)")) == (
+        "Lists",
+        "Order",
+    )
+    assert clashes.own_method(ambiguous(own, own.replace("Lists", "Others"))) is None, "both are own methods"
+    assert clashes.own_method(ambiguous(dotnet, dotnet.replace("Enumerable", "AsyncEnumerable"))) is None
+    assert clashes.own_method(ambiguous(own, dotnet, code="CS0119")) is None
 
 
 def test_only_files_that_do_not_compile_are_taken_back():

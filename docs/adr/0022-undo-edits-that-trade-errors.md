@@ -9,6 +9,6 @@
 - New errors in other lines are still progress. The compiler often reports them only after the first ones are solved.
 - A note explains clashes between own extension methods and new ones in .NET, with the right way to call the own one. The lists of methods are checked on .NET 6 to 11.
 
-**Alternatives.** Code could rewrite the call without a model, because the compiler names both methods. That needs a rule that finds the type of each call, and the note may be enough.
+**Alternatives.** Code could rewrite the call without a model, because the compiler names both methods. That is done since [ADR 23](0023-solve-name-clashes-without-a-model.md).
 
 **Consequences.** A fix that is half right on a line and half wrong is undone too. Its text stays in the history, so the model can correct it.

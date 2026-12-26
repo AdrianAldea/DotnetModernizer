@@ -18,7 +18,7 @@ from modernizer.tools import Toolbox, ToolError
 from modernizer.upgrade.assessment import Check
 from modernizer.upgrade.fixer import Edit, PackageChange, Proposal
 from modernizer.upgrade.graph import build_graph
-from modernizer.upgrade.report import evidence
+from modernizer.upgrade.report import describe, evidence
 from modernizer.upgrade.workspace import Workspace
 
 from .conftest import LOCAL_FEED, pack
@@ -228,7 +228,10 @@ async def test_a_file_that_does_not_compile_does_not_cost_the_rest_of_the_fix(tm
 
 
 async def test_a_fix_that_trades_one_error_for_another_is_undone(tmp_path, sdks):
-    """`MinBy` is also in .NET since version 6. A model passed the class as an argument, and then took that back."""
+    """`MinBy` is also in .NET since version 6. A model passed the class as an argument, and then took that back.
+
+    The rule for such clashes leaves out calls after `?.`, so the model gets this one.
+    """
     sdks("3.1", "10.0")
     project = CONSOLE.format(items="").replace("net8.0", "netcoreapp3.1")
     project = project.replace("<ImplicitUsings>enable</ImplicitUsings>", "")
@@ -246,16 +249,14 @@ async def test_a_fix_that_trades_one_error_for_another_is_undone(tmp_path, sdks)
 {
     public static void Main()
     {
-        Console.WriteLine(new[] { "bbb", "a" }.Where(text => text != "").MinBy(text => text.Length));
+        Console.WriteLine(new[] { "bbb", "a" }?.MinBy(text => text.Length));
     }
 }
 """
     files = {"App.csproj": project, "Own.cs": usings + own, "Program.cs": usings + "using Extensions;\n" + main}
-    call = 'new[] { "bbb", "a" }.Where(text => text != "").MinBy(text => text.Length)'
-    wrong = proposal(("Program.cs", '"").MinBy(', '"").MinBy(System.Linq.Enumerable, '))
-    right = proposal(
-        ("Program.cs", call, 'Own.MinBy(new[] { "bbb", "a" }.Where(text => text != ""), text => text.Length)')
-    )
+    call = 'new[] { "bbb", "a" }?.MinBy(text => text.Length)'
+    wrong = proposal(("Program.cs", "?.MinBy(", "?.MinBy(System.Linq.Enumerable, "))
+    right = proposal(("Program.cs", call, 'Own.MinBy(new[] { "bbb", "a" }, text => text.Length)'))
     fixer = Scripted(wrong, right)
     state = await run_graph(tmp_path, write(tmp_path / "app", files), fixer=fixer)
 
@@ -266,6 +267,50 @@ async def test_a_fix_that_trades_one_error_for_another_is_undone(tmp_path, sdks)
     assert "own-extension-methods" in [note["source"] for note in first["notes"]]
     assert "Linq.Enumerable," in second["history"][0]["caused"][0]["code_line"]
     assert "Linq.Enumerable," not in second["files"]["Program.cs"], "the next attempt starts from the original line"
+
+
+async def test_a_clash_with_a_new_method_of_dotnet_needs_no_model(tmp_path, sdks):
+    """The own `MinBy` returns the last smallest item, so taking the one from .NET would change the output."""
+    sdks("3.1", "10.0")
+    library = """<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><TargetFramework>netcoreapp3.1</TargetFramework></PropertyGroup>
+</Project>
+"""
+    project = CONSOLE.format(items='<ProjectReference Include="../Lib/Lib.csproj" />').replace(
+        "net8.0", "netcoreapp3.1"
+    )
+    usings = "using System;\nusing System.Collections.Generic;\nusing System.Linq;\nusing Extensions;\n"
+    own = """namespace Extensions
+{
+    public static class Own
+    {
+        public static T MinBy<T, TKey>(this IEnumerable<T> items, Func<T, TKey> key)
+            => items.Reverse().OrderBy(key).First();
+    }
+}
+public static class Words
+{
+    public static string Shortest(string[] words)
+        => words.Where(word => word != "").MinBy(word => word.Length);
+}
+"""
+    main = """public static class Program
+{
+    public static void Main() => Console.WriteLine(Words.Shortest(new[] { "bb", "a", "b" }) + Last(new[] { 1, 3, 5 }));
+    public static int Last(int[] numbers) => numbers.MinBy(number => number / 10);
+}
+"""
+    files = {"Lib/Lib.csproj": library, "Lib/Own.cs": usings + own}
+    files |= {"App/App.csproj": project, "App/Program.cs": usings + main}
+    state = await run_graph(tmp_path, write(tmp_path / "app", files))
+
+    assert (state["outcome"], state["problems"], state["attempt"]) == ("upgraded", [], 0)
+    assert 'Own.MinBy(words.Where(word => word != ""), word => word.Length)' in state["files"]["Lib/Own.cs"]
+    assert "=> Own.MinBy(numbers, number => number / 10);" in state["files"]["App/Program.cs"], (
+        "found in the second build"
+    )
+    assert {note["file"] for note in describe(state)["assessment"]["changes"]} >= {"Lib/Own.cs", "App/Program.cs"}
+    assert re.search(r"So did 2 changed methods in \d+ edge cases", evidence(state))
 
 
 ZOO = """using System.Globalization;

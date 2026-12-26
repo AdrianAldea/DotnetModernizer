@@ -3,7 +3,7 @@
 // Files with a name that starts with @ are only there for their types and do not appear in the output.
 // It only parses and binds the code. It never runs it.
 // With the argument "changes", the projects are the two versions "before" and "after", and it prints the
-// methods that are different.
+// methods that are different. With "calls", see OwnMethods.cs.
 
 using System.Text.Json;
 using Microsoft.CodeAnalysis;
@@ -12,9 +12,12 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 var projects = JsonSerializer.Deserialize<Dictionary<string, Dictionary<string, string>>>(
     File.ReadAllText("input.json"))!;
-object output = args is ["changes"]
-    ? ChangedMethodFinder.Find(projects["before"], projects["after"])
-    : projects.ToDictionary(project => project.Key, project => ProjectAnalyzer.Analyze(project.Value));
+object output = args switch
+{
+    ["changes"] => ChangedMethodFinder.Find(projects["before"], projects["after"]),
+    ["calls"] => OwnMethodCaller.Rewrite(projects["files"], projects["calls"]),
+    _ => projects.ToDictionary(project => project.Key, project => ProjectAnalyzer.Analyze(project.Value)),
+};
 Console.WriteLine(JsonSerializer.Serialize(output, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
 
 public sealed record Risk(string Id, string Description, int Line);
