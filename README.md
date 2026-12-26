@@ -186,12 +186,21 @@ The report of a live run also lists the model calls, tokens and model seconds.
 
 | Project | `qwen3:8b` | `devstral:24b` |
 |---|---|---|
-| `samples/net6-bookings` | same behavior, 1 attempt, 47 s | same behavior, 1 attempt, 17 s |
-| `samples/net6-warehouse` | same behavior, 5 attempts, 2.3 min | behaves differently, 5 attempts |
-| LibraryDesk, a console program that is not in this repository | same behavior, 5 attempts, 5 min | behaves differently, 5 attempts |
+| `samples/net6-bookings` | same output in 2 of 3 runs, 2 attempts, 2.8 min | same output, 1 attempt, 34 s |
+| `samples/net6-warehouse` | same output, 5 attempts, 1.5 min | same output, one obsolete call left, 5 attempts, 1.6 min |
+| LibraryDesk, a console program that is not in this repository | same output, 4 attempts, 2.5 min | same output, 5 attempts, 1.6 min |
 
-  "Same behavior" means equal output and test results, and no obsolete API left. The times are model time (Ollama 0.40, AMD RX 7900 XT with 20 GB). Each run was repeated once with an identical result, because the temperature is 0, so these are six results and not twelve. The workflow was improved while looking at two of the three projects, and all three were made to contain known breaking changes, so expect less on your own code. Equal output is also not proof: in `net6-bookings`, `qwen3:8b` returned -1 where .NET 6 gave the smallest integer, and no test noticed. The tool now compares edge cases of changed methods and finds this one, but these runs were made before and have not been repeated. Review every change.
-- **AI rewrites: five runs with the same model.** Three on `samples/legacy-payroll` passed 3, 2 and 3 of 6 files, in 7 to 17 minutes. Two on `samples/legacy-orders` were made before:
+  These are single runs of commit `0272a8a`, except `net6-bookings` with `qwen3:8b`. "Same output" includes test results. The times are model time (Ollama 0.40, AMD RX 7900 XT with 20 GB). Temperature 0 makes most repeats identical, but not all: the three runs of `net6-bookings` with `qwen3:8b` had the same settings, and one failed. The workflow was improved while looking at these projects, and all three were made to contain known breaking changes, so expect less on your own code. Equal output is also not proof: in `net6-bookings`, `qwen3:8b` returned -1 where .NET 6 gave the smallest integer, and no test noticed. Review every change.
+
+  The runs in the table were made before the tool compared [edge cases of changed methods](docs/adr/0020-edge-cases-for-changed-methods.md). `qwen3:8b` was run again with it (commit `c524fac`). It finds the -1 and similar mistakes, but the model did not correct them within five attempts:
+
+| `qwen3:8b` with edge cases | Output and tests | Edge cases that differ |
+|---|---|---|
+| `samples/net6-bookings`, run 1 | same | 27 of 241 calls, at first 62 |
+| `samples/net6-bookings`, run 2 | different | |
+| `samples/net6-warehouse` | same | 2 methods, for values that are not a number (26 and 11 of 241 calls) |
+
+- **AI rewrites: five runs with `qwen3:8b`.** Three on `samples/legacy-payroll` passed 3, 2 and 3 of 6 files, in 7 to 17 minutes. Two on `samples/legacy-orders` were made before:
 
 | `qwen3:8b` on Ollama 0.40, up to 3 attempts per file | Run 1 | Run 2 |
 |---|---|---|

@@ -23,7 +23,7 @@ LangGraph workflow, two MCP servers, retrieval, reflection, approval, checkpoint
 - [x] Upgrade a sample without recorded answers with a live model: `samples/net6-bookings`, see the README
 - [x] Notice fixes that are already in the file, and steer the model to the open problem
 - [x] Compare edge cases of the methods that the model changed, because tests and output miss some mistakes
-- [ ] Repeat the comparison of the local models with the check of edge cases
+- [ ] Repeat the comparison of the local models with the check of edge cases. Done for `qwen3:8b` on two projects, open for `devstral:24b`
 - [ ] Upgrade a real solution with a live model and publish the result
 - [ ] Benchmark with recorded and live results, like the one for rewrites
 - [ ] Private NuGet feeds

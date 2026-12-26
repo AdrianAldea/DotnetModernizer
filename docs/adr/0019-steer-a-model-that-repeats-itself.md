@@ -12,4 +12,6 @@
 - A repeated answer is named in the history, but its edits are not shown again, because models tend to copy what they see.
 - After a repeated answer, a local model is asked with a temperature of 0.7 and a fixed seed.
 
-**Consequences.** Each attempt after a kept fix costs one more scan. A repeated answer still uses up an attempt. A fix that is wrong but removes the known pattern also removes its note from the request; its file stays visible. Runs with repeated answers stay repeatable on the same computer, because the seed is fixed.
+**Measured.** Before, `devstral:24b` upgraded one of three small projects, and now all three. `qwen3:8b` upgraded all three before and after, but failed one of three runs on `net6-bookings`.
+
+**Consequences.** Each attempt after a kept fix costs one more scan. A repeated answer still uses up an attempt. A fix that is wrong but removes the known pattern also removes its note from the request; its file stays visible. The fixed seed makes repeated runs more alike, but does not guarantee it: of three runs with the same settings, two were identical and one was not.
