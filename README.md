@@ -207,6 +207,8 @@ The report of a live run also lists the model calls, tokens and model seconds.
 
   Runs 3 and 5 of `net6-bookings` made the same edits, so they count as one result. They needed five attempts and no extra one. Runs 2 and 3 of `net6-warehouse` used the two extra attempts without success: the model did not know the name of the JSON option that allows NaN. A note in `knowledge/` names it since then. That solved NaN and Infinity in run 5, but in run 4 the model declared a variable twice and could not correct it, because its edits matched two places. The tool now names the lines of both places. This has not been measured. The note was written after looking at this sample, so expect less on your own code.
 
+  A fourth project, a small web API on .NET Core 3.1 that is not in this repository, was upgraded to .NET 10 with `devstral:24b`. The first run did not build after five attempts, because the tool kept fixes that only traded one error for another. After that was corrected (commit `92c0bc4`), two runs gave the same patch: same results in 10 tests and 5 responses, and in 421 edge cases, with all five attempts. The project was made to contain known breaking changes, and two of its findings were added after looking at it.
+
 - **AI rewrites: two samples with two local models**, with up to three attempts per file:
 
 | Files passed | `qwen3:8b` | `devstral:24b` |
