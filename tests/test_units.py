@@ -504,3 +504,72 @@ def test_an_upgrade_gets_more_attempts_than_a_rewrite(tmp_path):
     assert store.create(tmp_path, tmp_path)[1].max_attempts == 3
     assert store.create(tmp_path, tmp_path, kind="upgrade", max_attempts=None)[1].max_attempts == 5
     assert store.create(tmp_path, tmp_path, kind="upgrade", max_attempts=1)[1].max_attempts == 1
+
+
+async def _second_attempt(tmp_path, answers: list) -> tuple[dict, list[dict]]:
+    """Run two attempts at one SQL file. An answer is code or an error. Only `SELECT 2;` passes."""
+    requests = []
+
+    class Tools:
+        async def call(self, server, tool, **arguments):
+            return {"ok": arguments["candidate"] == "SELECT 2;", "details": ["wrong rows"]}
+
+    class Generator:
+        async def migrate(self, request):
+            requests.append(request)
+            answer = answers[len(requests) - 1]
+            if isinstance(answer, Exception):
+                raise answer
+            return Candidate(code=answer), Usage(calls=1)
+
+        async def reflect(self, request):
+            return Reflection(lesson="Return the right rows"), Usage(calls=1)
+
+    (tmp_path / "a.sql").write_text("SELECT 1")
+    (tmp_path / "modernizer.json").write_text('{"name": "x", "root_namespace": "X"}')
+    knowledge = KnowledgeBase(None, tmp_path / "lessons")
+    graph = build_unit_graph(Project.load(tmp_path), Tools(), Generator(), knowledge, 2)
+    unit = {"id": "a.sql", "kind": "sql", "sources": ["a.sql"], "paths": ["a.sql"], "target": "a.sql", "risks": []}
+    results = (await graph.ainvoke({"unit": unit, "dependencies": {}}))["results"]
+    return results["a.sql"], requests
+
+
+async def test_code_that_already_failed_is_asked_for_again_without_showing_it(tmp_path):
+    result, requests = await _second_attempt(tmp_path, ["SELECT 1;", "SELECT 1;\n", "SELECT 2;"])
+    assert (result["status"], result["attempts"], result["usage"]["calls"]) == ("passed", 2, 4)
+    assert "repeats" not in requests[1] and "SELECT 1;" in json.dumps(requests[1])
+    assert requests[2]["repeats"] == 2 and "SELECT 1;" not in json.dumps(requests[2])
+    assert requests[2]["history"][0]["failure"] == "wrong rows"
+
+
+async def test_new_code_is_not_asked_for_again(tmp_path):
+    result, requests = await _second_attempt(tmp_path, ["SELECT 1;", "SELECT 3;"])
+    assert (result["status"], len(requests)) == ("escalated", 2)
+
+
+async def test_both_calls_count_when_the_answer_after_a_repeat_is_unusable(tmp_path):
+    answers = ["SELECT 1;", "SELECT 1;", AnswerError("cut off", Usage(calls=1))]
+    result, _ = await _second_attempt(tmp_path, answers)
+    assert (result["status"], result["level"], result["usage"]["calls"]) == ("escalated", "answer", 4)
+
+
+async def test_a_local_generator_that_repeats_itself_gets_more_freedom():
+    class Local(FakeModel):
+        def model_copy(self, update):
+            self.update = update
+            return self
+
+    local = Local(Candidate(code="SELECT 1;"), 1000)
+    await LiveGenerator(local, "Orders").migrate({"unit": {"kind": "sql"}, "repeats": 2})
+    assert local.update == {"temperature": 0.7, "seed": 2}
+    assert "repeats" not in json.loads(local.messages[1][1])
+
+    hosted = FakeModel(Candidate(code="SELECT 1;"))
+    await LiveGenerator(hosted, "Orders").migrate({"unit": {"kind": "sql"}, "repeats": 2})
+    assert "repeats" not in json.loads(hosted.messages[1][1])
+
+
+def test_a_violation_names_the_code_that_caused_it():
+    assert violations("csharp", "public ArrayList Entries { get; }") == [
+        "Still uses a legacy collection or DataSet: ArrayList"
+    ]

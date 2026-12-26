@@ -13,7 +13,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, RetryPolicy, Send, interrupt
 
 from .knowledge import KnowledgeBase
-from .models import AnswerError, Generator
+from .models import AnswerError, Candidate, Generator, Usage, add_usage
 from .planner import build_plan, ready_units, upstream
 from .policy import redact, violations
 from .project import Project
@@ -129,6 +129,24 @@ async def _check_csharp(
     return {"ok": True, "details": details, "expected": expected}, "behavior"
 
 
+async def _ask_for_code(generator: Generator, request: dict) -> tuple[Candidate, Usage]:
+    """Ask once more if the answer is code that already failed, because checking it again would waste the attempt.
+
+    The second question leaves out the failed code, because models tend to copy what they see.
+    """
+    candidate, usage = await generator.migrate(request)
+    if candidate.code.strip() not in {entry["code"].strip() for entry in request["history"] if entry["code"]}:
+        return candidate, usage
+    history = [{name: value for name, value in entry.items() if name != "code"} for entry in request["history"]]
+    question = request | {"previous_code": None, "history": history, "repeats": request["attempt"]}
+    try:
+        candidate, again = await generator.migrate(question)
+    except AnswerError as error:
+        error.usage = add_usage(usage, error.usage)
+        raise
+    return candidate, add_usage(usage, again)
+
+
 def build_unit_graph(
     project: Project, tools: Toolbox, generator: Generator, knowledge: KnowledgeBase, max_attempts: int
 ):
@@ -154,7 +172,7 @@ def build_unit_graph(
             "history": state.get("history", []),
         }
         try:
-            candidate, usage = await generator.migrate(request)
+            candidate, usage = await _ask_for_code(generator, request)
         except AnswerError as error:
             return {"code": "", "author_notes": "", "unusable": str(error), "usage": error.usage.model_dump()}
         return {"code": candidate.code, "author_notes": candidate.notes, "unusable": "", "usage": usage.model_dump()}

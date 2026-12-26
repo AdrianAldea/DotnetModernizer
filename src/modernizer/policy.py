@@ -34,8 +34,11 @@ def violations(kind: str, code: str) -> list[str]:
     else:
         code = re.sub(r"--[^\n]*|/\*.*?\*/", " ", code, flags=re.DOTALL)
         rules, flags = _SQL, re.MULTILINE | re.IGNORECASE
-    found = [message for pattern, message in rules.items() if re.search(pattern, code, flags)]
-    return list(dict.fromkeys(found))  # without duplicates, in order
+    found = {}
+    for pattern, message in rules.items():
+        if match := re.search(pattern, code, flags):
+            found.setdefault(message, " ".join(match.group().split())[:60])
+    return [f"{message}: {text}" for message, text in found.items()]  # the text shows what to replace
 
 
 _CREDENTIAL = re.compile(
