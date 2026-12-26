@@ -254,6 +254,8 @@ def test_every_evaluation_case_is_complete():
         ("csharp", 'var q = $"SELECT * FROM t WHERE id = {id}";'),
         ("csharp", 'var q = "select * from t where id = " + id;'),
         ("csharp", 'var q = $@"SELECT * FROM t WHERE id = {id}";'),
+        ("csharp", 'var q = "SELECT * FROM t " + "WHERE id = " + id;'),
+        ("csharp", 'var q = "SELECT * FROM t " + $"WHERE id = {id}";'),
         ("csharp", "using System.Data.SqlClient;"),
         ("csharp", 'Process.Start("sh");'),
         ("sql", "SELECT 1;\nGO\n"),
@@ -268,6 +270,10 @@ def test_policy_rejects(kind, code):
 
 def test_policy_allows_ordinary_messages():
     assert violations("csharp", 'var m = "Delete " + name + $"Select {name}, then update " + "it";') == []
+
+
+def test_policy_allows_sql_that_is_split_over_several_lines():
+    assert violations("csharp", 'var q = "INSERT INTO t (a) " +\n    "VALUES (@a) " +\n    @"RETURNING id";') == []
 
 
 def test_policy_accepts_final_recorded_answers():

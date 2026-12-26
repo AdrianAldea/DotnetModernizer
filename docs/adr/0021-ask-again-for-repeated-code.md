@@ -18,4 +18,8 @@
 
 **Alternatives.** More attempts were not the first choice: identical answers stay identical, and each attempt costs time. The notes do not mention that SQL Server truncates the average of integers. The function in the sample depends on it, but the benchmark measures whether a model knows it without help.
 
+**Measured.** Two runs of `legacy-payroll` per model: `devstral:24b` passed 5 of 6 files instead of 1, and `qwen3:8b` 3 as before. In six runs, five answers were repeated. One of the five new answers passed, the other four failed too.
+
+Two causes were found in these runs and fixed afterwards. SQL that is split into several constant texts was rejected as unsafe. And a check of `legacy-orders` explained the wrong problem: it blamed the order of `NULL`, while the model had left out `TOP 3`. The checks now name the expected and the actual rows, like those of the benchmark.
+
 **Consequences.** A repeated answer costs one more call instead of an attempt. If the second answer is the same again, it is checked and the attempt is lost.

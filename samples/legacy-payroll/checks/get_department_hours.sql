@@ -11,7 +11,7 @@ BEGIN
     SELECT string_agg(concat_ws('|', coalesce(t.department, '(none)'), t.entries, t.average_minutes, t.hours), ', ')
     INTO actual FROM get_department_hours(2026, 3) AS t(department, entries, average_minutes, hours);
     ASSERT actual = '(none)|1|60|1, Finance|1|119|1, Warehouse|2|102|3',
-        format('get_department_hours(2026, 3) returned the wrong rows: %s', actual);
+        format('get_department_hours(2026, 3) expected (none)|1|60|1, Finance|1|119|1, Warehouse|2|102|3, got %s', actual);
     SELECT count(*)::text INTO actual FROM get_department_hours(2024, 1);
     ASSERT actual = '0', format('a month without entries must return no rows, got %s', actual);
 END $$;
