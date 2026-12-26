@@ -211,7 +211,7 @@ The report of a live run also lists the model calls, tokens and model seconds.
 
   A fourth project, a small web API on .NET Core 3.1 that is not in this repository, was upgraded to .NET 10 with `devstral:24b`. The first run did not build after five attempts, because the tool kept fixes that only traded one error for another. After that was corrected (commit `92c0bc4`), two runs gave the same patch: same results in 10 tests and 5 responses, and in 421 edge cases, with all five attempts. The project was made to contain known breaking changes, and two of its findings were added after looking at it.
 
-- **AI rewrites: two samples with two local models**, with up to three attempts per file:
+- **AI rewrites: two samples with two local models**, with up to three attempts per file (commit `4edfd5a`):
 
 | Files passed | `qwen3:8b` | `devstral:24b` |
 |---|---|---|
@@ -220,6 +220,20 @@ The report of a live run also lists the model calls, tokens and model seconds.
 | `samples/legacy-orders` | 4 of 6 | 5 of 6 |
 
   A run took 10 to 17 minutes with `qwen3:8b` and 3 to 4 minutes with `devstral:24b`, while a game used the same graphics card (Ollama 0.40, AMD RX 7900 XT with 20 GB). Every file that failed was rejected and named in the report. "Passed" does not always mean that behavior was compared: for some files, compiling was the only check. The tool was improved while looking at the payroll sample, and these are only a few runs, so expect less on your own code.
+
+- **Which model? `devstral:24b`.** It was compared with its successor `devstral-small-2:24b`, one run per sample (rewrites with commit `8333620`, upgrades with `92c0bc4`):
+
+| Sample | `devstral:24b` | `devstral-small-2:24b` |
+|---|---|---|
+| `samples/legacy-payroll` | 5 of 6 files passed | 5 of 6 files passed |
+| `samples/legacy-orders` | 6 of 6 passed, but one is wrong | 6 of 6 passed, but one is wrong |
+| `samples/net6-bookings` | same output, 4 attempts | same output, 1 attempt |
+| `samples/net6-warehouse` | same output, 1 edge case differs, one obsolete call left, 7 attempts | does not build, 5 attempts |
+| The web API described above | same output, 5 attempts, twice | same output, 3 attempts |
+
+  The wrong files were found by reading the code. `devstral:24b` left out orders without a total; the check of the sample now notices that. `devstral-small-2` passed a total as text, which PostgreSQL refuses, in a file that is only compiled. Both models failed at the same SQL procedure, which needs whole numbers instead of decimals. In `net6-warehouse`, `devstral-small-2` sent the same edit five times, and the tool did not notice, because it did not compare fixes that also ask for a package. That was corrected and has not been measured. With so few runs, small differences mean little.
+
+  `qwen3.8:27b` was left out. It fits in 20 GB of graphics memory, but an answer took 2 to 6 minutes while a game used the same card, and no run was completed.
 
 ## Commands
 
