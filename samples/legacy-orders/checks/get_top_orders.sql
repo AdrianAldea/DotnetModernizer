@@ -7,7 +7,7 @@ DECLARE actual numeric[];
 BEGIN
     SELECT array_agg(t.total) INTO actual FROM get_top_orders(1) t;
     ASSERT actual = ARRAY[30, 20, 10]::numeric[],
-        format('get_top_orders(1) must return {30,20,10} because SQL Server sorts NULL last in DESC order, got %s', actual);
+        format('get_top_orders(1) expected {30,20,10}, got %s', actual);
     SELECT array_agg(t.total) INTO actual FROM get_top_orders(1, 60) t;
-    ASSERT actual = ARRAY[999, 30, 20]::numeric[], format('get_top_orders(1, 60) must include older orders, got %s', actual);
+    ASSERT actual = ARRAY[999, 30, 20]::numeric[], format('get_top_orders(1, 60) expected {999,30,20}, got %s', actual);
 END $$;
