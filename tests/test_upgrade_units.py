@@ -22,7 +22,7 @@ from modernizer.servers.solution import (
 from modernizer.upgrade import compare, frameworks, nuget, rules
 from modernizer.upgrade.assessment import Config, find_targets
 from modernizer.upgrade.compare import expectations, find_problems, is_better, without_errors
-from modernizer.upgrade.fixer import Edit, PackageChange, Proposal, create_fixer, guard
+from modernizer.upgrade.fixer import Edit, LiveFixer, PackageChange, Proposal, create_fixer, guard
 from modernizer.upgrade.graph import frameworks_to_run
 from modernizer.upgrade.repair import change_packages, earlier_attempts, repeated, why_not_add, with_code
 from modernizer.upgrade.report import group_findings
@@ -568,6 +568,8 @@ def test_when_a_change_is_kept():
     assert not is_better([error, problem("e2", "error")], False, [error], False)
     assert not is_better([problem("x", count=3)], True, [problem("x", count=2)], True)
     assert is_better([], True, [problem("x", "obsolete")], True)
+    assert is_better([problem("y")], True, [problem("x")], True), "another wrong result can be a step forward"
+    assert not is_better([problem("x") | {"line": 7}], True, [problem("x")], True), "it had no effect"
 
 
 def test_only_files_that_do_not_compile_are_taken_back():
@@ -688,6 +690,49 @@ def test_a_file_with_an_edit_that_does_not_fit_is_left_out(file, old, new, reaso
     assert "src/B.cs" in applied.files and file not in applied.files, "also without the edits that do fit"
     assert reason in " ".join(applied.skipped) and applied.rejected == []
     assert (applied.review == []) == (file == "src/A.cs")
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "is_present"),
+    [
+        ("int x = 0;", "int x = 1;", True),
+        ("int x = 1;", "int x = 1; int y = 1;", True),  # `old` is a part of `new`
+        ("int x = 1;", "int x = 1; int z = 1;", False),
+        ("int y = 1;", "int x = 1;", False),  # `old` is still there on its own
+        ("int z = 1;", "}", False),
+        ("int x = 1;", "int x = 1;", True),  # it changes nothing
+        ("int z = 1;", "", False),
+    ],
+)
+def test_an_edit_that_is_already_in_the_file_is_noticed(old, new, is_present):
+    applied = check(("src/A.cs", old, new), ("src/A.cs", "class A", "class Again"))
+    assert bool(applied.present) == is_present
+    if is_present:
+        assert applied.files == {"src/A.cs": SOURCE["src/A.cs"].replace("class A", "class Again")}, "the rest is used"
+
+
+async def test_a_local_model_that_repeats_itself_gets_more_freedom(monkeypatch):
+    class Model:
+        num_ctx = 1000
+
+        def model_copy(self, update):
+            return update
+
+    asked = []
+
+    async def ask(model, schema, system, question):
+        asked.append((model, json.loads(question)))
+        return None, None
+
+    monkeypatch.setattr("modernizer.upgrade.fixer.ask", ask)
+    model = Model()
+    fixer = LiveFixer(model, 6, 10)
+    await fixer.propose({"attempt": 1, "repeats": 0})
+    await fixer.propose({"attempt": 4, "repeats": 2})
+    await LiveFixer("hosted", 6, 10).propose({"attempt": 4, "repeats": 2})
+    assert asked[0] == (model, {"attempt": 1})
+    assert asked[1][0]["temperature"] > 0 and asked[1][0]["seed"] == 2
+    assert asked[2][0] == "hosted"
 
 
 def test_a_test_may_be_edited_when_it_does_not_compile():

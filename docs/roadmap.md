@@ -21,7 +21,7 @@ LangGraph workflow, two MCP servers, retrieval, reflection, approval, checkpoint
 - [x] Roslyn rules and notes for breaking changes that still compile
 - [x] Package updates, Dockerfiles, GitHub and Azure pipelines, patch for git
 - [x] Upgrade a sample without recorded answers with a live model: `samples/net6-bookings`, see the README
-- [ ] Help models that send a fix again that is already in the file. `devstral:24b` lost its last attempts this way
+- [x] Notice fixes that are already in the file, and steer the model to the open problem
 - [ ] Upgrade a real solution with a live model and publish the result
 - [ ] Benchmark with recorded and live results, like the one for rewrites
 - [ ] Private NuGet feeds

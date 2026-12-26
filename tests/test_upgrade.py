@@ -220,6 +220,27 @@ async def test_a_file_that_does_not_compile_does_not_cost_the_rest_of_the_fix(tm
     assert "(int)big" in fixer.requests[1]["known_breaking_changes_in_this_code"][0]["code_line"]
 
 
+async def test_a_fix_that_is_already_in_the_file_is_not_an_attempt_at_the_rest(tmp_path, sdks):
+    sdks("8.0", "10.0")
+    program = (
+        "double big = double.Parse(args[0]);\nConsole.WriteLine((int)big);\n"
+        "var salt = new byte[8];\n"
+        'using var derive = new System.Security.Cryptography.Rfc2898DeriveBytes("a", salt, 10,'
+        " System.Security.Cryptography.HashAlgorithmName.SHA1);\nConsole.WriteLine(derive.GetBytes(1)[0]);\n"
+    )
+    project = write(tmp_path / "app", {"App.csproj": CONSOLE.format(items=""), "Program.cs": program})
+    fixed = proposal(("Program.cs", "(int)big", "(big > int.MaxValue ? int.MinValue : 1)"))
+    fixer = Scripted(fixed, fixed, fixed)
+    state = await run_graph(tmp_path, project, fixer=fixer, checks=[{"project": "App.csproj", "args": ["1e12"]}])
+
+    assert [entry["event"] for entry in state["history"]] == ["proposed", "kept", "rejected", "rejected"]
+    first, second, third = fixer.requests
+    assert [note["id"] for note in first["known_breaking_changes_in_this_code"]] == ["float-to-integer"]
+    assert "float-to-integer" not in str(second["known_breaking_changes_in_this_code"]), "it is solved"
+    assert [request["repeats"] for request in fixer.requests] == [0, 0, 1]
+    assert "already in the file" in third["history"][1]["why"][0] and "edits" not in third["history"][1]
+
+
 def package(folder: Path, version: str) -> None:
     """A package that defines a constant, so that a program can show which version it got."""
     name = "Microsoft.Extensions.Acme"
