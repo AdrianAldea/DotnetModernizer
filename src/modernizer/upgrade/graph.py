@@ -19,7 +19,7 @@ from ..knowledge import KnowledgeBase
 from ..tools import Toolbox, ToolError
 from . import edges, frameworks, legacy, nuget, rules
 from .assessment import Check, assess
-from .compare import blocking, expectations, find_problems, is_better, without_errors
+from .compare import blocking, expectations, find_problems, is_better, may_try_again, next_to_solve, without_errors
 from .fixer import Fixer, guard
 from .legacy import Lookup
 from .repair import add_usage, ask_for_fix, change_packages, new_packages, repeated, with_code
@@ -153,7 +153,7 @@ class _Steps:
                     entry | ({"dropped": dropped, "errors": with_code(failed, tried)} if dropped else {})
                 ]
                 change["review"] = [note for note in state.get("unconfirmed", []) if note["file"] not in dropped]
-        can_continue = current["problems"] and self._fixer and attempt < self._max_attempts
+        can_continue = self._fixer and may_try_again(current["problems"], attempt, self._max_attempts)
         return Command(update=change | current, goto="fix" if can_continue else "finish")
 
     async def _check(self, state: State, files: dict[str, str | None]) -> dict:
@@ -204,7 +204,8 @@ class _Steps:
         attempt, snapshot = state["attempt"] + 1, Snapshot(self._workspace_of(), state["files"])
         _announce("fixing", attempt)
         findings = await self._current_findings(state, snapshot)
-        proposal, usage = await ask_for_fix(self._fixer, self._knowledge, snapshot, state, attempt, findings)
+        problems = next_to_solve(state["problems"], is_extra=attempt > self._max_attempts)
+        proposal, usage = await ask_for_fix(self._fixer, self._knowledge, snapshot, state, attempt, problems, findings)
         tests = {path.rpartition("/")[0] + "/" for path in state["assessment"]["tests"]}
         test_files = {path for path in snapshot.paths if any(path.startswith(folder) for folder in tests)}
         broken = {item["file"] for item in state["problems"] if item["kind"] == "error"}
@@ -228,7 +229,8 @@ class _Steps:
         }
         update = {"attempt": attempt, "history": [entry], "usage": usage}
         if not changed:
-            return Command(update=update, goto="fix" if attempt < self._max_attempts else "finish")
+            can_continue = may_try_again(state["problems"], attempt, self._max_attempts)
+            return Command(update=update, goto="fix" if can_continue else "finish")
         update |= {
             "files": state["files"] | changed,
             "unconfirmed": applied.review + new_packages(package_files, snapshot.read),

@@ -584,6 +584,16 @@ def test_a_changed_edge_case_is_better_than_a_failed_test_and_worse_than_a_warni
     assert compare.blocking([edge, warning]) == []
 
 
+def test_edge_cases_get_attempts_of_their_own():
+    edge, failed, warning = problem("e", "edge"), problem("x"), problem("o", "obsolete")
+    last = 5 + compare.EDGE_ATTEMPTS
+    assert compare.may_try_again([failed], 4, 5) and not compare.may_try_again([failed], 5, 5)
+    assert not compare.may_try_again([warning], 5, 5)
+    assert compare.may_try_again([edge, warning], last - 1, 5) and not compare.may_try_again([edge], last, 5)
+    assert not compare.may_try_again([], 1, 5)
+    assert compare.next_to_solve([edge, warning], is_extra=True) == [edge], "the extra attempts are only for these"
+
+
 def test_only_files_that_do_not_compile_are_taken_back():
     before = {"App.csproj": "new", "B.cs": "b1"}
     after = before | {"A.cs": "a2", "B.cs": "b2", "C.cs": "c2"}
