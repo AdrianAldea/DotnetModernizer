@@ -182,6 +182,11 @@ def next_to_solve(problems: list[dict]) -> list[dict]:
     return blocking(problems) or [item for item in problems if item["kind"] == "obsolete"] or problems
 
 
+def _without_places(problems: list[dict]) -> list[tuple]:
+    """Lines move when code above them changes."""
+    return [(item["kind"], item["code"], item["file"], item["message"], item["count"]) for item in problems]
+
+
 def is_better(new: list[dict], new_built: bool, old: list[dict], old_built: bool) -> bool:
     """Should the next attempt continue from the new state? Otherwise the change is undone."""
     if new_built != old_built:
@@ -189,6 +194,9 @@ def is_better(new: list[dict], new_built: bool, old: list[dict], old_built: bool
     if not new_built:
         # Fixing one error often uncovers others that the compiler could not reach before.
         return any(item not in new for item in old)
+
+    if new and _without_places(new) == _without_places(old):
+        return False  # a guess without any effect would only hide the original code from the next attempt
 
     def size(problems: list[dict]) -> tuple[int, int, int]:
         """Edge cases are only checked when tests and output are right, so finding some is no step back then."""

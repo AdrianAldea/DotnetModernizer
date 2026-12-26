@@ -203,14 +203,16 @@ class _Steps:
     async def fix(self, state: State) -> Command[Literal["fix", "verify", "finish"]]:
         attempt, snapshot = state["attempt"] + 1, Snapshot(self._workspace_of(), state["files"])
         _announce("fixing", attempt)
-        proposal, usage = await ask_for_fix(self._fixer, self._knowledge, snapshot, state, attempt)
+        findings = await self._current_findings(state, snapshot)
+        proposal, usage = await ask_for_fix(self._fixer, self._knowledge, snapshot, state, attempt, findings)
         tests = {path.rpartition("/")[0] + "/" for path in state["assessment"]["tests"]}
         test_files = {path for path in snapshot.paths if any(path.startswith(folder) for folder in tests)}
         broken = {item["file"] for item in state["problems"] if item["kind"] == "error"}
         applied = guard(proposal, snapshot.read, snapshot.paths, test_files, broken)
         package_files, not_allowed = await change_packages(proposal, snapshot, self._lookup)
         same = repeated(proposal, state.get("history", []))
-        rejected, skipped = applied.rejected or ([same] if same else []), applied.skipped + not_allowed
+        rejected = applied.rejected or ([same] if same else [])
+        skipped = applied.present + applied.skipped + not_allowed
         changed = {} if rejected else applied.files | package_files
         if not changed and not rejected:
             rejected, skipped = skipped, []
@@ -222,6 +224,7 @@ class _Steps:
             "edits": [edit.model_dump() for edit in proposal.edits],
             "reasons": rejected or ([] if changed else ["The proposal contains no change"]),
             "skipped": skipped,
+            "repeated": bool(same or applied.present) and not changed,
         }
         update = {"attempt": attempt, "history": [entry], "usage": usage}
         if not changed:
@@ -232,6 +235,15 @@ class _Steps:
             "restore": bool(package_files) or state["restore"],
         }
         return Command(update=update, goto="verify")
+
+    async def _current_findings(self, state: State, snapshot: Snapshot) -> list[dict]:
+        """The known breaking changes that are still in the code. A solved one would invite the same fix again."""
+        assessment = state["assessment"]
+        if not any(entry["event"] == "kept" for entry in state.get("history", [])):
+            return assessment["findings"]
+        found = await scan(snapshot, self._tools, assessment["oldest"], self._target)
+        has_failed = any(item["id"] == "scan-failed" for item in found)
+        return assessment["findings"] if has_failed else found
 
     async def finish(self, state: State) -> dict:
         _announce("finishing", state["attempt"])

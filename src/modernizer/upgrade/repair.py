@@ -24,23 +24,28 @@ def add_usage(left: dict, right: dict) -> dict:
 
 
 async def ask_for_fix(
-    fixer: Fixer, knowledge: KnowledgeBase, snapshot: Snapshot, state: dict, attempt: int
+    fixer: Fixer, knowledge: KnowledgeBase, snapshot: Snapshot, state: dict, attempt: int, findings: list[dict]
 ) -> tuple[Proposal, dict]:
-    """Return the proposal and the usage. The model may ask for more files a few times before it decides."""
+    """Return the proposal and the usage. The model may ask for more files a few times before it decides.
+
+    `findings` are the known breaking changes that are in the code now.
+    """
     assessment = state["assessment"]
     problems = next_to_solve(state["problems"])
     request = {
         "upgrade": rules.describe_path(assessment["source"], assessment["target"]),
         "attempt": attempt,
         "problems": with_code(problems[:30], snapshot),
-        "known_breaking_changes_in_this_code": _findings(assessment["findings"][:50], snapshot),
-        "notes": _notes(knowledge, problems, assessment["findings"], assessment["oldest"]),
+        "known_breaking_changes_in_this_code": with_code(findings[:50], snapshot),
+        "notes": _notes(knowledge, problems, findings, assessment["oldest"]),
         "files": {},
         "other_files": [path for path in sorted(snapshot.paths) if PurePosixPath(path).suffix in SOURCE_SUFFIXES][:500],
         "packages": sorted({f"{item.id} {item.version}" for item in rules.packages(snapshot.texts(rules.is_msbuild))}),
         "history": earlier_attempts(state.get("history", [])),
+        "repeats": sum(entry.get("repeated", False) for entry in state.get("history", [])),
     }
-    shown, usage, reads = _files_to_show(problems, assessment["findings"], snapshot.paths), {}, 0
+    # Also the files whose finding is gone, because an earlier fix there can be wrong.
+    shown, usage, reads = _files_to_show(problems, findings + assessment["findings"], snapshot.paths), {}, 0
     while True:
         proposal, used = await fixer.propose(request | {"files": _shown(shown, snapshot.read)}, assessment["source"])
         usage = add_usage(usage, used.model_dump())
@@ -57,16 +62,6 @@ def with_code(items: list[dict], snapshot: Snapshot) -> list[dict]:
         lines = snapshot.read(item["file"]).splitlines() if item["file"] in snapshot.paths else []
         code = "".join(lines[item["line"] - 1 : item["line"]]).strip() if item["line"] else ""
         result.append(item | ({"code_line": redact(code)} if code else {}))
-    return result
-
-
-def _findings(findings: list[dict], snapshot: Snapshot) -> list[dict]:
-    """The scan ran before the first fix, so its line numbers belong to the original text."""
-    result = []
-    for item in with_code(findings, Snapshot(snapshot.workspace)):
-        current = redact(snapshot.read(item["file"])) if item["file"] in snapshot.paths else ""
-        is_changed = item.get("code_line", "") not in current
-        result.append(item | ({"note": "This line was changed since"} if is_changed else {}))
     return result
 
 
@@ -91,7 +86,9 @@ def earlier_attempts(history: list[dict]) -> list[dict]:
             continue
         result, edits = results.get(entry["attempt"], {}), entry.get("edits", [])
         shown = {"attempt": entry["attempt"], "explanation": entry["explanation"]}
-        if entry["reasons"]:
+        if entry.get("repeated"):  # without the edits, because a model tends to copy what it sees
+            shown |= {"result": "rejected, it repeats an earlier answer. Find another cause", "why": entry["reasons"]}
+        elif entry["reasons"]:
             shown |= {"result": "rejected, no edit is in the files", "reasons": entry["reasons"], "edits": edits}
         elif result.get("event") == "undone":
             shown |= {"result": "undone, no edit is in the files", "edits": edits, "caused": result["problems"][:10]}
