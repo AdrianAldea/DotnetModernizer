@@ -9,6 +9,9 @@ from .rules import is_relevant
 _OBSOLETE = ("SYSLIB", "ASPDEPR", "EXTOBSOLETE", "NU1701")
 
 
+EDGE_ATTEMPTS = 2  # after the normal attempts
+
+
 def is_obsolete(code: str) -> bool:
     return code.startswith(_OBSOLETE) or code in ("CS0612", "CS0618", "CS0619")
 
@@ -174,11 +177,24 @@ def blocking(problems: list[dict]) -> list[dict]:
     return [item for item in problems if item["kind"] in ("error", "behavior")]
 
 
-def next_to_solve(problems: list[dict]) -> list[dict]:
+def edge_cases(problems: list[dict]) -> list[dict]:
+    return [item for item in problems if item["kind"] == "edge"]
+
+
+def may_try_again(problems: list[dict], attempt: int, max_attempts: int) -> bool:
+    """Edge cases are found last, when the attempts are often used up, so they get some of their own."""
+    has_extra = edge_cases(problems) and not blocking(problems)
+    return bool(problems) and attempt < max_attempts + (EDGE_ATTEMPTS if has_extra else 0)
+
+
+def next_to_solve(problems: list[dict], is_extra: bool = False) -> list[dict]:
     """One kind of problem at a time, because small models mix them up and break both.
 
     Edge cases come last. Some cannot be solved, and they must not use up the attempts for the rest.
+    The extra attempts are only for them.
     """
+    if is_extra:
+        return edge_cases(problems)
     return blocking(problems) or [item for item in problems if item["kind"] == "obsolete"] or problems
 
 
