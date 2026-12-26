@@ -1,0 +1,4 @@
+since: 6
+
+# Extension methods that .NET has now too
+CS0121 "The call is ambiguous" between System.Linq.Enumerable and a class of the solution means that .NET added a method with the name of your own extension method. .NET 6 added MinBy, MaxBy, DistinctBy, UnionBy, IntersectBy, ExceptBy and Chunk, .NET 9 added CountBy, AggregateBy and Index, and .NET 10 added LeftJoin, RightJoin and Shuffle. Keep calling the own method, because the one from .NET can behave differently, for example for an empty list. Call it as a normal static method, with the list as the first argument: `items.Where(x => x.Free).MinBy(x => x.Size)` becomes `MyExtensions.MinBy(items.Where(x => x.Free), x => x.Size)`. A class can neither stand in the middle of the chain nor be an argument: `items.MyExtensions.MinBy(...)` and `items.MinBy(MyExtensions, ...)` do not compile.

@@ -12,6 +12,11 @@ var big = double.Parse("1e12");
 int[] ids = { 1, 3 };
 Expression<Func<int, bool>> implicitCall = id => ids.Contains(id);
 Expression<Func<int, bool>> explicitCall = id => Enumerable.Contains(ids, id);
+string[] linqMethods =
+{
+    "MinBy", "MaxBy", "DistinctBy", "UnionBy", "IntersectBy", "ExceptBy", "Chunk", "CountBy", "AggregateBy", "Index",
+    "LeftJoin", "RightJoin", "Shuffle",
+};
 byte[] salt = { 1, 2, 3, 4, 5, 6, 7, 8 };
 
 Show("float-to-integer", () => (int)big);
@@ -57,6 +62,9 @@ Show("double-rounding", () => Math.Round(double.Parse("2.675"), 2));
 Show("double-rounding fix", () => Math.Round(decimal.Parse(double.Parse("2.675").ToString("G15")), 2));
 Show("binary-formatter NaN", () => JsonSerializer.Serialize(double.NaN));
 Show("binary-formatter fix", () => string.Join(" ", new[] { double.NaN, double.NegativeInfinity, 1.5 }.Select(Copy)));
+Show("own-extension-methods numbers", () => Array.Empty<int>().MinBy(number => number));
+Show("own-extension-methods texts", () => Array.Empty<string>().MinBy(text => text.Length) ?? "null");
+Show("own-extension-methods names", () => string.Join(" ", linqMethods.Where(IsInDotNet)));
 Show("culture-search", () => "abc".IndexOf("\0"));
 #if NET8_0_OR_GREATER
 Show("json-names", () => JsonSerializer.Serialize<Shape>(new Circle { Kind = "x" }));
@@ -70,6 +78,8 @@ Show("http-client-handler", () =>
     return name;
 });
 #endif
+
+static bool IsInDotNet(string name) => typeof(Enumerable).GetMethods().Any(method => method.Name == name);
 
 static string Copy(double value)
 {

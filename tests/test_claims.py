@@ -56,10 +56,14 @@ WEB = {
     "mvc-json keys": {"2.1": '200 {"FirstKey":1}'},
     "mvc-json fields": {"2.1": '200 {"name":"x"}', "3.1": "200 {}"},
     "mvc-json number": {"2.1": '200 {"price":10.0,"ratio":2.0}', "3.1": '200 {"price":10,"ratio":2}'},
-    "mvc-json input": {"2.1": '200 {"count":5}', "3.1": '200 {"count":-1}', "5.0": '200 {"count":5}'},
+    "mvc-json-numbers": {"2.1": '200 {"count":5}', "3.1": '200 {"count":-1}', "5.0": '200 {"count":5}'},
+    "mvc-json-numbers fix": {"5.0": '200 {"count":-1}'},
+    "mvc-dates": {"2.1": '200 {"at":"2022-03-01T08:00:00+00:00"}', "5.0": '200 {"at":"2022-03-01T08:00:00Z"}'},
+    "mvc-dates fix": {"5.0": '200 {"at":"2022-03-01T08:00:00+00:00"}'},
     "synchronous-io": {"2.1": "200 body", "3.1": "200 InvalidOperationException"},
 }
 
+LINQ_6 = "MinBy MaxBy DistinctBy UnionBy IntersectBy ExceptBy Chunk"
 MODERN_VERSIONS = ["6.0", "7.0", "8.0", "9.0", "10.0", "11.0"]
 MODERN = {
     "float-to-integer": {"6.0": MIN, "9.0": "2147483647"},
@@ -77,6 +81,13 @@ MODERN = {
     "buffered-write flushes": {"6.0": "2", "10.0": "0"},
     "binary-formatter NaN": {"6.0": "ArgumentException"},
     "binary-formatter fix": {"6.0": "NaN -Infinity 1.5"},
+    "own-extension-methods numbers": {"6.0": "InvalidOperationException"},
+    "own-extension-methods texts": {"6.0": "null"},
+    "own-extension-methods names": {
+        "6.0": LINQ_6,
+        "9.0": f"{LINQ_6} CountBy AggregateBy Index",
+        "10.0": f"{LINQ_6} CountBy AggregateBy Index LeftJoin RightJoin Shuffle",
+    },
     "culture-search": {"6.0": "0"},
     "date-parsing": {"6.0": "False", "11.0": "ArgumentException"},
     "decimal-conversion": {"6.0": "0.123456789012346", "11.0": "0.1234567890123456773698862321"},

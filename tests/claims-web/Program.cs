@@ -13,6 +13,11 @@ using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.DependencyInjection;
+#if NET5_0_OR_GREATER
+using System.Text.Json.Serialization;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
+using Microsoft.AspNetCore.Mvc.ModelBinding.Binders;
+#endif
 
 public static class Program
 {
@@ -25,7 +30,12 @@ public static class Program
         Show("mvc-json keys", "/things/keys", AddOldMvc, app => app.UseMvc());
         Show("mvc-json fields", "/things/fields", AddOldMvc, app => app.UseMvc());
         Show("mvc-json number", "/things/number", AddOldMvc, app => app.UseMvc());
-        Show("mvc-json input", "/things/input", AddOldMvc, app => app.UseMvc(), "{\"count\": \"5\"}");
+        Show("mvc-json-numbers", "/things/input", AddOldMvc, app => app.UseMvc(), "{\"count\": \"5\"}");
+        Show("mvc-dates", "/things/when?at=2022-03-01T08:00:00Z", AddOldMvc, app => app.UseMvc());
+#if NET5_0_OR_GREATER
+        Show("mvc-json-numbers fix", "/things/input", AddStrictMvc, app => app.UseMvc(), "{\"count\": \"5\"}");
+        Show("mvc-dates fix", "/things/when?at=2022-03-01T08:00:00Z", AddStrictMvc, app => app.UseMvc());
+#endif
         Show("synchronous-io", "/", services => { }, app => app.Run(ReadAll), "body");
     }
 
@@ -37,6 +47,18 @@ public static class Program
         services.AddMvc(options => options.EnableEndpointRouting = false);
 #endif
     }
+
+#if NET5_0_OR_GREATER
+    private static void AddStrictMvc(IServiceCollection services)
+    {
+        services.AddMvc(options =>
+            {
+                options.EnableEndpointRouting = false;
+                options.ModelBinderProviders.RemoveType<DateTimeModelBinderProvider>();
+            })
+            .AddJsonOptions(options => options.JsonSerializerOptions.NumberHandling = JsonNumberHandling.Strict);
+    }
+#endif
 
     private static System.Threading.Tasks.Task ReadAll(HttpContext context)
     {
@@ -101,6 +123,9 @@ public class ThingsController : Controller
 
     [HttpGet("number")]
     public object Number() => new { Price = 10m, Ratio = 2.0 };
+
+    [HttpGet("when")]
+    public object When(DateTime at) => new { At = at };
 
     [HttpPost("input")]
     public object Input([FromBody] Order order) => new { Count = order == null ? -1 : order.Count };

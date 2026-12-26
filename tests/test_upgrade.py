@@ -227,6 +227,47 @@ async def test_a_file_that_does_not_compile_does_not_cost_the_rest_of_the_fix(tm
     assert "(int)big" in fixer.requests[1]["known_breaking_changes_in_this_code"][0]["code_line"]
 
 
+async def test_a_fix_that_trades_one_error_for_another_is_undone(tmp_path, sdks):
+    """`MinBy` is also in .NET since version 6. A model passed the class as an argument, and then took that back."""
+    sdks("3.1", "10.0")
+    project = CONSOLE.format(items="").replace("net8.0", "netcoreapp3.1")
+    project = project.replace("<ImplicitUsings>enable</ImplicitUsings>", "")
+    usings = "using System;\nusing System.Collections.Generic;\nusing System.Linq;\n"
+    own = """namespace Extensions
+{
+    public static class Own
+    {
+        public static T MinBy<T, TKey>(this IEnumerable<T> items, Func<T, TKey> key) where T : class
+            => items.OrderBy(key).FirstOrDefault();
+    }
+}
+"""
+    main = """public static class Program
+{
+    public static void Main()
+    {
+        Console.WriteLine(new[] { "bbb", "a" }.Where(text => text != "").MinBy(text => text.Length));
+    }
+}
+"""
+    files = {"App.csproj": project, "Own.cs": usings + own, "Program.cs": usings + "using Extensions;\n" + main}
+    call = 'new[] { "bbb", "a" }.Where(text => text != "").MinBy(text => text.Length)'
+    wrong = proposal(("Program.cs", '"").MinBy(', '"").MinBy(System.Linq.Enumerable, '))
+    right = proposal(
+        ("Program.cs", call, 'Own.MinBy(new[] { "bbb", "a" }.Where(text => text != ""), text => text.Length)')
+    )
+    fixer = Scripted(wrong, right)
+    state = await run_graph(tmp_path, write(tmp_path / "app", files), fixer=fixer)
+
+    assert [entry["event"] for entry in state["history"]] == ["proposed", "undone", "proposed", "kept"]
+    assert state["outcome"] == "upgraded"
+    first, second = fixer.requests
+    assert first["problems"][0]["code"] == second["problems"][0]["code"] == "CS0121"
+    assert "own-extension-methods" in [note["source"] for note in first["notes"]]
+    assert "Linq.Enumerable," in second["history"][0]["caused"][0]["code_line"]
+    assert "Linq.Enumerable," not in second["files"]["Program.cs"], "the next attempt starts from the original line"
+
+
 ZOO = """using System.Globalization;
 namespace Zoo;
 public interface IClock { DateTime Now { get; } }

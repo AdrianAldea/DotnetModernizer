@@ -31,7 +31,7 @@ LangGraph workflow, two MCP servers, retrieval, reflection, approval, checkpoint
 - [ ] Help with ASP.NET MVC and Web API: move controllers to ASP.NET Core
 - [ ] Run the old version on Windows instead of Mono, for solutions that need it
 - [ ] Tests on Microsoft.Testing.Platform
-- [ ] More breaking changes for ASP.NET Core and EF Core, found in the code instead of only in notes
+- [ ] More breaking changes for ASP.NET Core and EF Core, found in the code instead of only in notes. Done for numbers written as text in JSON requests and for dates in addresses
 
 ## Phase 4: rewrites of real codebases (partly done)
 - [x] Roslyn analyzer in C# with real symbol resolution

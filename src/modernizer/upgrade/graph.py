@@ -19,7 +19,17 @@ from ..knowledge import KnowledgeBase
 from ..tools import Toolbox, ToolError
 from . import edges, frameworks, legacy, nuget, rules
 from .assessment import Check, assess
-from .compare import blocking, expectations, find_problems, is_better, may_try_again, next_to_solve, without_errors
+from .compare import (
+    added_lines,
+    blocking,
+    expectations,
+    find_problems,
+    is_better,
+    may_try_again,
+    next_to_solve,
+    only_trades_errors,
+    without_errors,
+)
 from .fixer import Fixer, guard
 from .legacy import Lookup
 from .repair import add_usage, ask_for_fix, change_packages, new_packages, repeated, with_code
@@ -135,13 +145,15 @@ class _Steps:
         current = await self._check(state, state["files"])
         failed, dropped = current["problems"], []
         tried = Snapshot(self._workspace_of(), state["files"])
-        if best and not _improves(current, best):
+        if best and not self._improves(current, best):
             known = Snapshot(self._workspace_of(), best["files"]).paths
             files, left_out = without_errors(best["files"], state["files"], failed, known)
             partial = await self._check(state, files) if left_out else best
-            if _improves(partial, best) and not _improves(best, partial):  # "as good as before" is not enough here
+            if self._improves(partial, best) and not self._improves(
+                best, partial
+            ):  # "as good as before" is not enough here
                 current, dropped = partial, left_out
-        if best and not _improves(current, best):
+        if best and not self._improves(current, best):
             entry = {"attempt": attempt, "event": "undone", "problems": with_code(failed, tried)}
             projects_changed = _project_files(best["files"]) != _project_files(state["files"])
             change, current = {"history": [entry], "restore": projects_changed}, best
@@ -155,6 +167,17 @@ class _Steps:
                 change["review"] = [note for note in state.get("unconfirmed", []) if note["file"] not in dropped]
         can_continue = self._fixer and may_try_again(current["problems"], attempt, self._max_attempts)
         return Command(update=change | current, goto="fix" if can_continue else "finish")
+
+    def _improves(self, new: dict, old: dict) -> bool:
+        if not is_better(new["problems"], new["built"], old["problems"], old["built"]):
+            return False
+        if new["built"] or old["built"]:
+            return True
+        before, after = (Snapshot(self._workspace_of(), item["files"]) for item in (old, new))
+        broken = {item["file"] for item in new["problems"]} & after.paths
+        texts = {path: (before.read(path) if path in before.paths else "", after.read(path)) for path in broken}
+        added = {path: added_lines(*pair) for path, pair in texts.items()}
+        return not only_trades_errors(new["problems"], old["problems"], added)
 
     async def _check(self, state: State, files: dict[str, str | None]) -> dict:
         """Build and run the new version with these files, and compare it with the old one."""
@@ -322,10 +345,6 @@ def build_graph(
     graph.add_edge("update", "verify")
     graph.add_edge("finish", END)
     return graph.compile(checkpointer=checkpointer)
-
-
-def _improves(new: dict, old: dict) -> bool:
-    return is_better(new["problems"], new["built"], old["problems"], old["built"])
 
 
 def _announce(step: str, attempt: int = 0) -> None:

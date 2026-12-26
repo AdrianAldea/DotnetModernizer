@@ -61,6 +61,13 @@ public static class BreakingChangeFinder
             when member.Expression.ToString().EndsWith("Thread")
             => new("current-principal", 1, "This is null now until somebody sets it", 0),
 
+        SimpleNameSyntax { Identifier.Text: "AddMvc" or "AddControllers" or "AddControllersWithViews", Parent: MemberAccessExpressionSyntax } name
+            when !UsesNewtonsoft(name)
+            => new("mvc-json-numbers", 5, "JSON requests are accepted now when a number is written as text, such as \"3\"", 0),
+
+        ParameterSyntax parameter when IsDateFromAddress(parameter)
+            => new("mvc-dates", 5, "A date from the address with Z or an offset is UTC now, not local time", 0),
+
         InterpolationSyntax hole when IsFloating(hole.Expression, model)
             => hole.FormatClause is { } format ? Formatted(format.FormatStringToken.ValueText) : Unformatted,
 
@@ -196,6 +203,17 @@ public static class BreakingChangeFinder
     private static bool IsBackgroundService(ClassDeclarationSyntax type, BaseListSyntax bases) =>
         bases.Types.Any(item => item.Type.ToString().EndsWith("BackgroundService"))
         && type.Members.OfType<MethodDeclarationSyntax>().Any(method => method.Identifier.Text == "ExecuteAsync");
+
+    private static bool UsesNewtonsoft(SyntaxNode node) =>
+        node.FirstAncestorOrSelf<StatementSyntax>()?.ToString().Contains("AddNewtonsoftJson") == true;
+
+    // An action of a controller. Without [FromBody], its simple parameters come from the route or the query.
+    private static bool IsDateFromAddress(ParameterSyntax parameter) =>
+        parameter.Type?.ToString().TrimEnd('?') is "DateTime" or "System.DateTime"
+        && parameter.Parent?.Parent is MethodDeclarationSyntax { Parent: ClassDeclarationSyntax type } method
+        && method.Modifiers.Any(SyntaxKind.PublicKeyword)
+        && !parameter.AttributeLists.ToString().Contains("FromBody")
+        && (type.Identifier.Text.EndsWith("Controller") || type.AttributeLists.ToString().Contains("ApiController"));
 
     private static bool IsArrayCall(InvocationExpressionSyntax call, SemanticModel model) =>
         call.Expression is MemberAccessExpressionSyntax access
