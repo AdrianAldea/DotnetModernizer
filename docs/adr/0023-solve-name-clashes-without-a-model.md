@@ -9,6 +9,7 @@
 - This happens after every build, also after an edit of the model, and costs no attempt. It repeats, because a project is only compiled when the ones it uses compile. The rewrite is kept only if the result improves.
 - The changed methods are called with edge cases like those that a model changed ([ADR 20](0020-edge-cases-for-changed-methods.md)). The report and the web app list the change under "Updated without AI".
 - A finding about dates or JSON numbers disappears once its fix is in the settings. The code that it points to does not change, so it stayed on the list and invited the same fix again.
+- A repeated answer is also recognized when it asks for a package. `devstral-small-2:24b` sent the same edits with the same package five times, and was never told.
 
 **Alternatives.** Rewriting every call of an own extension method that shares a name with .NET would also change calls that still compile.
 

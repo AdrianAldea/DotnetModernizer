@@ -269,6 +269,7 @@ class _Steps:
             "explanation": proposal.explanation,
             "edited": sorted(changed),
             "edits": [edit.model_dump() for edit in proposal.edits],
+            "packages": [package.model_dump() for package in proposal.packages],
             "reasons": rejected or ([] if changed else ["The proposal contains no change"]),
             "skipped": skipped,
             "repeated": bool(same or applied.present) and not changed,

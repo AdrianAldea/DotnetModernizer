@@ -816,6 +816,13 @@ def test_an_answer_that_already_failed_is_not_tried_again():
     assert not repeated(again, [*history, undone | {"event": "kept"}])
     assert not repeated(again.model_copy(update={"edits": []}), [*history, undone])
 
+    package = PackageChange(id="System.Text.Json", version="10.0.0", project="A.csproj")
+    with_package = again.model_copy(update={"packages": [package]})
+    assert not repeated(with_package, [*history, undone]), "the package can be what was missing"
+    history[0]["packages"] = [package.model_dump()]
+    assert "attempt 1" in repeated(with_package, [*history, undone])
+    assert not repeated(again, [*history, undone])
+
 
 @pytest.mark.parametrize("first", ["the failed edit", "an edit without a change"])
 async def test_an_answer_that_cannot_help_is_asked_for_again(tmp_path, first):

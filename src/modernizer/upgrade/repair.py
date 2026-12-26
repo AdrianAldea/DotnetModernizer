@@ -42,7 +42,7 @@ async def ask_for_fix(
         return proposal, usage
     # The second question leaves out all earlier edits, because models tend to copy what they see.
     useless = {"attempt": attempt, "event": "rejected", "explanation": proposal.explanation, "reasons": [reason]}
-    history = [entry | {"edits": []} for entry in history] + [useless | {"repeated": True}]
+    history = [entry | {"edits": [], "packages": []} for entry in history] + [useless | {"repeated": True}]
     proposal, again = await _ask(fixer, knowledge, snapshot, state | {"history": history}, attempt, problems, findings)
     return proposal, add_usage(usage, again)
 
@@ -105,8 +105,10 @@ def with_code(items: list[dict], snapshot: Snapshot) -> list[dict]:
 def repeated(proposal: Proposal, history: list[dict]) -> str:
     """The reason against a proposal that already failed in this form, or an empty text."""
     edits = [edit.model_dump() for edit in proposal.edits]
+    packages = [package.model_dump() for package in proposal.packages]
     for entry in earlier_attempts(history):
-        if edits and not proposal.packages and entry["result"] != "kept" and edits == entry.get("edits"):
+        is_same = edits == entry.get("edits") and packages == entry.get("packages", [])
+        if edits and is_same and entry["result"] != "kept":
             return f"These are the same edits as in attempt {entry['attempt']}, which failed"
     return ""
 
@@ -135,6 +137,8 @@ def earlier_attempts(history: list[dict]) -> list[dict]:
             shown["caused"] = result["errors"][:10]
         else:
             shown["result"] = "kept"
+        if entry.get("packages") and "edits" in shown:
+            shown["packages"] = entry["packages"]
         if entry.get("skipped"):
             shown["not_applied"] = entry["skipped"]
         attempts.append(shown)
