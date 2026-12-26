@@ -203,8 +203,18 @@ def _why_misfit(edit: Edit, exists: bool, before: str) -> str:
         return "The file already exists, so `old` must not be empty" if exists else ""
     if not exists:
         return "There is no such file"
-    count = before.count(_unix(edit.old))
-    return "" if count == 1 else f"`old` appears {count} times instead of once"
+    old = _unix(edit.old)
+    count = before.count(old)
+    if count == 0:
+        return "`old` appears 0 times instead of once. Copy it exactly from the current file"
+    if count == 1:
+        return ""
+    # Without the way out, small models repeat the same edit until no attempt is left.
+    lines = ", ".join(str(before.count("\n", 0, found.start()) + 1) for found in re.finditer(re.escape(old), before))
+    return (
+        f"`old` appears {count} times instead of once, at lines {lines}. "
+        "Add the line before or after it to `old` and `new`, so that only one place matches"
+    )
 
 
 def _unix(text: str) -> str:
