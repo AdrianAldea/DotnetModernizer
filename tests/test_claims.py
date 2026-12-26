@@ -75,6 +75,8 @@ MODERN = {
     "container-validation": {"6.0": "built", "9.0": "AggregateException"},
     "background-service": {"6.0": "first part, started", "10.0": "started, first part"},
     "buffered-write flushes": {"6.0": "2", "10.0": "0"},
+    "binary-formatter NaN": {"6.0": "ArgumentException"},
+    "binary-formatter fix": {"6.0": "NaN -Infinity 1.5"},
     "culture-search": {"6.0": "0"},
     "date-parsing": {"6.0": "False", "11.0": "ArgumentException"},
     "decimal-conversion": {"6.0": "0.123456789012346", "11.0": "0.1234567890123456773698862321"},
