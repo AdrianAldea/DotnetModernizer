@@ -141,14 +141,30 @@ def earlier_attempts(history: list[dict]) -> list[dict]:
     return attempts
 
 
+# Models add these from habit. Their types are in every version since .NET 8, and an old package can only do harm.
+_INCLUDED = set(
+    """
+    system.buffers system.collections.immutable system.componentmodel.annotations system.data.datasetextensions
+    system.diagnostics.diagnosticsource system.formats.asn1 system.memory system.net.http system.net.http.json
+    system.numerics.vectors system.reflection.metadata system.runtime.compilerservices.unsafe
+    system.text.encoding.codepages system.text.encodings.web system.text.json system.threading.channels
+    system.threading.tasks.dataflow system.threading.tasks.extensions system.valuetuple
+    """.split()
+)
+
+
 async def change_packages(proposal: Proposal, snapshot: Snapshot, lookup: Lookup) -> tuple[dict[str, str], list[str]]:
     """Return the changed project files, and the reasons against the changes that are not allowed."""
     texts = snapshot.texts(rules.is_msbuild)
     used = {package.id.lower() for package in rules.packages(texts)}
+    # .NET Framework and .NET Standard do need them.
+    needs_packages = any(re.search(r"\bnet4\d|netstandard|<TargetFrameworkVersion>", text) for text in texts.values())
     added, wanted, rejected = {}, {}, []
     for change in proposal.packages:
         is_new = change.id.lower() not in used
-        if reason := await _why_not(change, is_new, snapshot.paths, lookup):
+        if is_new and change.id.lower() in _INCLUDED and not needs_packages:
+            rejected.append(f"{change.id}: .NET contains this already, so it needs no package")
+        elif reason := await _why_not(change, is_new, snapshot.paths, lookup):
             rejected.append(f"{change.id}: {reason}")
         elif is_new:
             added |= rules.add_packages(texts | added, change.project, {change.id: change.version})

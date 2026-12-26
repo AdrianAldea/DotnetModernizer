@@ -1129,3 +1129,24 @@ async def test_package_changes_are_checked_one_by_one(tmp_path):
     ):
         files, rejected = await change(name, version)
         assert files == {} and reason in rejected[0]
+
+
+@pytest.mark.parametrize(
+    ("framework", "is_included"), [("net10.0", True), ("net48;net10.0", False), ("netstandard2.0", False)]
+)
+async def test_a_package_that_is_part_of_dotnet_is_not_added(tmp_path, framework, is_included):
+    project = (
+        f"<Project>\n  <PropertyGroup><TargetFrameworks>{framework}</TargetFrameworks></PropertyGroup>\n</Project>\n"
+    )
+    (tmp_path / "code").mkdir()
+    (tmp_path / "code/A.csproj").write_text(project)
+    snapshot = Snapshot(Workspace.create(tmp_path / "code", tmp_path / "work"))
+
+    async def lookup(name: str) -> list[str]:
+        return ["7.0.0"]
+
+    package = PackageChange(id="System.Text.Json", version="7.0.0", project="A.csproj")
+    proposal = Proposal(explanation="", read=[], edits=[], packages=[package])
+    files, rejected = await change_packages(proposal, snapshot, lookup)
+    assert (files == {}) == is_included
+    assert rejected == (["System.Text.Json: .NET contains this already, so it needs no package"] if is_included else [])
