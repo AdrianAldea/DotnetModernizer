@@ -14,7 +14,8 @@ Rules:
 mention it in `notes`.
 - Return the complete file. C# uses .NET 10, namespace {namespace}, nullable reference types and only \
 the base class library. SQL uses PostgreSQL 16 and snake_case names.
-- Keep the public names in `unit.api`, because dependent code uses them. Methods that do \
+- Keep the public names in `unit.api`, because dependent code uses them. Keep the names, not outdated types: \
+replace ArrayList, Hashtable and DataSet also in public members. Methods that do \
 I/O become async with an Async suffix.
 - `contract` lists what automated checks call. Where it differs from `unit.api`, follow `contract`.
 - Do not redeclare types that appear in `migrated_dependencies`.
@@ -81,6 +82,7 @@ class ReplayGenerator:
 
 # Ollama's default is 4,096 tokens on most PCs. Too long a prompt is an error, or is cut silently by older versions.
 OLLAMA_CONTEXT = 16_384
+_TEMPERATURE_AFTER_REPEAT = 0.7
 
 
 class _OnlyThoughtsError(AnswerError):
@@ -100,12 +102,12 @@ async def ask(model, schema: type[BaseModel], system: str, request: str) -> tupl
     try:
         answer, second = await _ask_once(model.model_copy(update={"reasoning": False}), schema, system, request)
     except AnswerError as error:
-        error.usage = _sum(first, error.usage)
+        error.usage = add_usage(first, error.usage)
         raise
-    return answer, _sum(first, second)
+    return answer, add_usage(first, second)
 
 
-def _sum(first: Usage, second: Usage) -> Usage:
+def add_usage(first: Usage, second: Usage) -> Usage:
     return Usage(**{name: getattr(first, name) + getattr(second, name) for name in Usage.model_fields})
 
 
@@ -151,6 +153,17 @@ async def _ask_once(model, schema: type[BaseModel], system: str, request: str) -
     return answer["parsed"], usage
 
 
+def after_repeat(model, seed: int):
+    """The model to ask after it repeated an answer that had failed.
+
+    Local models run at temperature 0, so almost the same question gets the same answer again. The seed makes
+    repeated runs more alike. Hosted models stay as they are.
+    """
+    if not getattr(model, "num_ctx", None):  # only Ollama models have it
+        return model
+    return model.model_copy(update={"temperature": _TEMPERATURE_AFTER_REPEAT, "seed": seed})
+
+
 def create_model(name: str):
     try:
         from langchain.chat_models import init_chat_model
@@ -184,7 +197,10 @@ class LiveGenerator:
     async def migrate(self, request: dict) -> tuple[Candidate, Usage]:
         target = "modern C#" if request["unit"]["kind"] == "csharp" else "PostgreSQL"
         system = SYSTEM.format(target=target, namespace=self._namespace)
-        return await ask(self._model, Candidate, system, json.dumps(request, indent=1))
+        repeats = request.get("repeats", 0)
+        model = after_repeat(self._model, repeats) if repeats else self._model
+        question = {name: value for name, value in request.items() if name != "repeats"}
+        return await ask(model, Candidate, system, json.dumps(question, indent=1))
 
     async def reflect(self, request: dict) -> tuple[Reflection, Usage]:
         return await ask(self._model, Reflection, REFLECT, json.dumps(request, indent=1))
