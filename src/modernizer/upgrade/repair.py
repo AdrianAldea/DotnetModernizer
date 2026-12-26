@@ -37,22 +37,24 @@ async def ask_for_fix(
     `problems` are the ones to solve now, and `findings` are the known breaking changes that are in the code now.
     """
     assessment = state["assessment"]
+    edge_files = list(dict.fromkeys(item["file"] for item in edge_cases(problems)))
+    # These breaking changes are gone from the code, but their notes say how to replace them completely.
+    replaced = [item for item in assessment["findings"] if item["file"] in edge_files]
     request = {
         "upgrade": rules.describe_path(assessment["source"], assessment["target"]),
         "attempt": attempt,
         "problems": with_code(problems[:30], snapshot),
         "known_breaking_changes_in_this_code": with_code(findings[:50], snapshot),
-        "notes": _notes(knowledge, problems, findings, assessment["oldest"]),
+        "notes": _notes(knowledge, problems, replaced + findings, assessment["oldest"]),
         "files": {},
         "other_files": [path for path in sorted(snapshot.paths) if PurePosixPath(path).suffix in SOURCE_SUFFIXES][:500],
         "packages": sorted({f"{item.id} {item.version}" for item in rules.packages(snapshot.texts(rules.is_msbuild))}),
         "history": earlier_attempts(state.get("history", [])),
         "repeats": sum(entry.get("repeated", False) for entry in state.get("history", [])),
     }
-    if edges := edge_cases(problems):
+    if edge_files:
         # The model sees only its own code otherwise, and keeps the line that causes the difference.
-        original, names = Snapshot(snapshot.workspace), dict.fromkeys(item["file"] for item in edges)
-        request["original_files_with_the_right_results"] = _shown(list(names), original.read)
+        request["original_files_with_the_right_results"] = _shown(edge_files, Snapshot(snapshot.workspace).read)
     # Also the files whose finding is gone, because an earlier fix there can be wrong.
     shown, usage, reads = _files_to_show(problems, findings + assessment["findings"], snapshot.paths), {}, 0
     while True:

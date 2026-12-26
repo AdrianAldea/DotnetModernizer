@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from modernizer.knowledge import KnowledgeBase
-from modernizer.models import create_model
+from modernizer.models import Usage, create_model
 from modernizer.servers.solution import (
     _pack,
     _program_script,
@@ -24,7 +24,7 @@ from modernizer.upgrade.assessment import Config, find_targets
 from modernizer.upgrade.compare import expectations, find_problems, is_better, without_errors
 from modernizer.upgrade.fixer import Edit, LiveFixer, PackageChange, Proposal, create_fixer, guard
 from modernizer.upgrade.graph import frameworks_to_run
-from modernizer.upgrade.repair import change_packages, earlier_attempts, repeated, why_not_add, with_code
+from modernizer.upgrade.repair import ask_for_fix, change_packages, earlier_attempts, repeated, why_not_add, with_code
 from modernizer.upgrade.report import evidence, group_findings
 from modernizer.upgrade.scan import compiled_together
 from modernizer.upgrade.workspace import Snapshot, Workspace
@@ -976,6 +976,29 @@ def test_notes_about_later_versions_are_left_out():
 
     assert until(8).named({"documents-folder"}) and not until(8).named({"span-in-expression"})
     assert until(10).mentioning({"SYSLIB0060"})[0].source == "password-derivation"
+
+
+async def test_edge_cases_come_with_the_note_about_the_replaced_code(tmp_path):
+    (tmp_path / "app").mkdir()
+    (tmp_path / "app/Cloner.cs").write_text("new BinaryFormatter()")
+    workspace = Workspace.create(tmp_path / "app", tmp_path / "work")
+    finding = {"id": "binary-formatter", "file": "Cloner.cs", "line": 1, "message": "BinaryFormatter is disabled"}
+    state = {"assessment": {"source": 6, "oldest": 6, "target": 10, "findings": [finding]}}
+    snapshot = Snapshot(workspace, {"Cloner.cs": "JsonSerializer.Serialize(value)"})
+    requests = []
+
+    class Recorder:
+        async def propose(self, request, source):
+            requests.append(request)
+            return Proposal(explanation="", read=[], edits=[], packages=[]), Usage()
+
+    for kind in ("behavior", "edge"):
+        problems = [problem("another result", kind) | {"file": "Cloner.cs"}]
+        await ask_for_fix(Recorder(), KnowledgeBase(ROOT / "knowledge/upgrade", None), snapshot, state, 1, problems, [])
+    behavior, edge = requests
+    assert edge["notes"][0]["source"] == "binary-formatter"
+    assert edge["original_files_with_the_right_results"] == {"Cloner.cs": "new BinaryFormatter()"}
+    assert "original_files_with_the_right_results" not in behavior
 
 
 async def test_live_proposals_use_the_anthropic_client(anthropic_api):

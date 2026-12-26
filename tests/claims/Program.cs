@@ -55,6 +55,8 @@ Show("decimal-conversion", () => (decimal)double.Parse("0.1234567890123456789"))
 Show("decimal-conversion fix", () => decimal.Parse(double.Parse("0.1234567890123456789").ToString("G15")));
 Show("double-rounding", () => Math.Round(double.Parse("2.675"), 2));
 Show("double-rounding fix", () => Math.Round(decimal.Parse(double.Parse("2.675").ToString("G15")), 2));
+Show("binary-formatter NaN", () => JsonSerializer.Serialize(double.NaN));
+Show("binary-formatter fix", () => string.Join(" ", new[] { double.NaN, double.NegativeInfinity, 1.5 }.Select(Copy)));
 Show("culture-search", () => "abc".IndexOf("\0"));
 #if NET8_0_OR_GREATER
 Show("json-names", () => JsonSerializer.Serialize<Shape>(new Circle { Kind = "x" }));
@@ -68,6 +70,13 @@ Show("http-client-handler", () =>
     return name;
 });
 #endif
+
+static string Copy(double value)
+{
+    var options = new JsonSerializerOptions { NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals };
+    return JsonSerializer.Deserialize<double>(JsonSerializer.Serialize(value, options), options)
+        .ToString(CultureInfo.InvariantCulture);
+}
 
 static string Folder(Environment.SpecialFolder folder) => Environment.GetFolderPath(folder);
 
