@@ -12,7 +12,7 @@ from typing import Protocol
 
 from pydantic import BaseModel, Field
 
-from ..models import AnswerError, Usage, ask
+from ..models import AnswerError, Usage, after_repeat, ask
 from .frameworks import label
 from .workspace import SOURCE_SUFFIXES
 
@@ -70,19 +70,14 @@ class RecordedFixer:
         return Proposal.model_validate_json(path.read_text("utf-8")), Usage()
 
 
-_TEMPERATURE_AFTER_REPEAT = 0.7
-
-
 class LiveFixer:
     def __init__(self, model, source: float, target: int) -> None:
         self._model = model
         self._system = SYSTEM.format(source=label(source), target=label(target))
 
     async def propose(self, request: dict) -> tuple[Proposal, Usage]:
-        repeats, model = request.get("repeats", 0), self._model
-        if repeats and getattr(model, "num_ctx", None):  # only Ollama models, which run at temperature 0
-            # Almost the same question gets the same answer again. The seed keeps the run repeatable.
-            model = model.model_copy(update={"temperature": _TEMPERATURE_AFTER_REPEAT, "seed": repeats})
+        repeats = request.get("repeats", 0)
+        model = after_repeat(self._model, repeats) if repeats else self._model
         question = {name: value for name, value in request.items() if name != "repeats"}
         try:
             return await ask(model, Proposal, self._system, json.dumps(question, indent=1))
