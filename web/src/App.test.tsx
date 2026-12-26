@@ -245,8 +245,11 @@ test("a person can write to the AI, and sees its answer between the attempts", a
   const input = screen.getByLabelText<HTMLTextAreaElement>("Write to the AI");
   expect(document.activeElement).toBe(input);
   await userEvent.type(input, "Fix the numbers{Enter}");
-  expect(calls).toEqual([["/api/runs/abc/messages", { text: "Fix the numbers" }]]);
+  expect(calls).toEqual([["/api/runs/abc/messages", { text: "Fix the numbers", only_answer: false }]]);
   await waitFor(() => expect(input.value).toBe(""));
+  await userEvent.type(input, "Why?");
+  await userEvent.click(screen.getByRole("button", { name: "Only ask a question" }));
+  expect(calls[1]).toEqual(["/api/runs/abc/messages", { text: "Why?", only_answer: true }]);
 });
 
 test("a message can be about the file that is open", async () => {

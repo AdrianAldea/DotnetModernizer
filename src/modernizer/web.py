@@ -45,6 +45,7 @@ class Decision(BaseModel):
 
 class Message(BaseModel):
     text: str = Field(max_length=4000, pattern=r"\S")
+    only_answer: bool = False  # a question, so nothing may be changed
 
 
 def create_app(store: RunStore, catalog: Catalog, out: Path, options: dict, toolbox=Toolbox) -> FastAPI:
@@ -180,7 +181,7 @@ def create_app(store: RunStore, catalog: Catalog, out: Path, options: dict, tool
         find(run_id)
         live.require_idle()
         try:
-            await add_message(store, run_id, message.text.strip())
+            await add_message(store, run_id, message.text.strip(), only_answer=message.only_answer)
         except ValueError as error:
             raise HTTPException(409, str(error)) from None
         live.start(run_id)

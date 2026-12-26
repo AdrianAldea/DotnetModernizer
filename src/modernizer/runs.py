@@ -178,7 +178,7 @@ async def read(store: RunStore, run_id: str) -> dict:
         return _describe(settings, await graph.aget_state(_config(run_id)))
 
 
-async def add_message(store: RunStore, run_id: str, message: str) -> None:
+async def add_message(store: RunStore, run_id: str, message: str, *, only_answer: bool = False) -> None:
     """Write to the model of a finished upgrade. `advance` then lets it answer and try again.
 
     The message is stored first, so it is not lost when Docker is off or the app is closed.
@@ -193,7 +193,7 @@ async def add_message(store: RunStore, run_id: str, message: str) -> None:
         snapshot = await graph.aget_state(config)
         if _status(snapshot) != "finished" or snapshot.values["outcome"] == "baseline_failed":
             raise ValueError("You can write to the AI when the upgrade has ended with a result.")
-        update = conversation.asked(snapshot.values["attempt"], redact(message))
+        update = conversation.asked(snapshot.values["attempt"], redact(message), only_answer)
         await graph.aupdate_state(config, update, as_node=START)  # as if the graph was called again
 
 

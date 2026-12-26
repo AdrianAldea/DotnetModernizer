@@ -78,7 +78,7 @@ export function App() {
       )}
       {run?.kind === "migration" && <RunView run={run} {...actions!} />}
       {run?.kind === "upgrade" && (
-        <UpgradeView run={run} {...actions!} onWrite={(text) => act(() => api.write(run.id, text))} />
+        <UpgradeView run={run} {...actions!} onWrite={(text, onlyAnswer) => act(() => api.write(run.id, text, onlyAnswer))} />
       )}
       {!runId && overview && (
         <StartView

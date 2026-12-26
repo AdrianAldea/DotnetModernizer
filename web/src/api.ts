@@ -207,6 +207,7 @@ export const api = {
   chooseModel: (name: string) => request<{ name: string }>("model", { name }, "PUT"),
   start: (project: string, target: number) => request<{ id: string }>("runs", { project, target }),
   decide: (id: string, approved: boolean) => request<{ id: string }>(`runs/${id}/decision`, { approved }),
-  write: (id: string, text: string) => request<{ id: string }>(`runs/${id}/messages`, { text }),
+  write: (id: string, text: string, only_answer: boolean) =>
+    request<{ id: string }>(`runs/${id}/messages`, { text, only_answer }),
   resume: (id: string) => request<{ id: string }>(`runs/${id}/continue`, {}),
 };

@@ -127,7 +127,7 @@ async def test_a_person_writes_to_the_model_until_the_upgrade_is_right(tmp_path,
 
     answers = [
         reply("A guess", old, "1); Console.WriteLine(1"),
-        reply("Because casts saturate now."),
+        {"answer": "Because casts saturate now."},
         "no JSON",
         reply("Another guess", old, "2); Console.WriteLine(2"),
         reply("The old result", old, right),
@@ -144,8 +144,8 @@ async def test_a_person_writes_to_the_model_until_the_upgrade_is_right(tmp_path,
     monkeypatch.setitem(OPTIONS, "max_attempts", 1)
     async with client(tmp_path, None, project=project, toolbox=Toolbox) as http:
 
-        async def write(text):
-            return await http.post(f"/api/runs/{run_id}/messages", json={"text": text})
+        async def write(text, **options):
+            return await http.post(f"/api/runs/{run_id}/messages", json={"text": text} | options)
 
         run_id = (await http.post("/api/runs", json={"project": "app"})).json()["id"]
         await until(http, run_id, "waiting", seconds=60)
@@ -156,7 +156,7 @@ async def test_a_person_writes_to_the_model_until_the_upgrade_is_right(tmp_path,
         first = Path(run["out"])
 
         assert (await write("  ")).status_code == 422
-        assert (await write("Why is it different?")).status_code == 202
+        assert (await write("Why is it different?", only_answer=True)).status_code == 202
         assert (await write("Hurry")).status_code == 409
         run = await until(http, run_id, "finished", seconds=60)
         assert [entry["event"] for entry in run["history"]][-2:] == ["asked", "answered"]
@@ -185,7 +185,9 @@ async def test_a_person_writes_to_the_model_until_the_upgrade_is_right(tmp_path,
         assert run["history"][-1]["event"] == "kept", "the person wants other code with the same result"
 
     assert "message" not in questions[0] and "`message`" not in str(requests[0]["system"])
-    assert questions[1]["message"] == "Why is it different?" and "`message`" in str(requests[1]["system"])
+    assert questions[1]["message"] == "Why is it different?" and "You cannot change anything now" in str(
+        requests[1]["system"]
+    )
     assert "secret" not in questions[2]["message"]
     assert [item["from"] for item in questions[2]["earlier_conversation"]] == ["person", "you"]
     assert questions[2]["history"][0]["edits"][0]["new"].startswith("1)")

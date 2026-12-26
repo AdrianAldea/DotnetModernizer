@@ -7,7 +7,7 @@ export interface Draft {
   draft: string;
   onDraft: (text: string) => void;
   /** Sends a message to the AI. Returns whether it was accepted */
-  onWrite: (text: string) => Promise<boolean>;
+  onWrite: (text: string, onlyAnswer: boolean) => Promise<boolean>;
 }
 
 const hasResult = (run: UpgradeRun) => run.status === "finished" && run.outcome !== "baseline_failed";
@@ -67,20 +67,20 @@ function Composer({ run, draft, onDraft, onWrite }: { run: UpgradeRun } & Draft)
     );
   }
 
-  const send = async () => {
+  const send = async (onlyAnswer: boolean) => {
     if (!draft.trim() || isSending) return;
     setSending(true);
-    if (await onWrite(draft)) onDraft(""); // a message that was refused stays, so it can be sent again
+    if (await onWrite(draft, onlyAnswer)) onDraft(""); // a message that was refused stays, so it can be sent again
     setSending(false);
   };
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    void send();
+    void send(false);
   };
   const sendWithEnter = (event: KeyboardEvent) => {
     if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
     event.preventDefault();
-    void send();
+    void send(false);
   };
   return (
     <form className="composer" onSubmit={submit}>
@@ -98,10 +98,13 @@ function Composer({ run, draft, onDraft, onWrite }: { run: UpgradeRun } & Draft)
       />
       <div className="choice">
         <button className="primary" disabled={!draft.trim() || isSending}>
-          Send
+          Ask for a fix
+        </button>
+        <button type="button" disabled={!draft.trim() || isSending} onClick={() => void send(true)}>
+          Only ask a question
         </button>
         <span className="quiet">
-          It remembers this conversation. Name a file, such as Startup.cs, to talk about it. It continues from the current files and tries up to 3 times. Every change is built and compared again.
+          It remembers this conversation. Name a file, such as Startup.cs, to talk about it. For a fix, it continues from the current files and tries up to 3 times. Every change is built and compared again.
         </span>
       </div>
     </form>
