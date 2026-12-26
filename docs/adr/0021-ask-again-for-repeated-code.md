@@ -14,6 +14,8 @@
 - The prompt says that the names of the public API stay, but not outdated types such as `ArrayList`.
 - The notes explain how to create parameters without a driver, and that PostgreSQL compares the column types one by one.
 
+- Upgrades do the same: if a fix repeats edits that failed, or its edits change nothing, the model is asked once more within the attempt, without its earlier edits. In five upgrades of `samples/net6-bookings` and `samples/net6-warehouse` with `qwen3:8b`, such answers used up at least five attempts.
+
 **Alternatives.** More attempts were not the first choice: identical answers stay identical, and each attempt costs time. The notes do not mention that SQL Server truncates the average of integers. The function in the sample depends on it, but the benchmark measures whether a model knows it without help.
 
 **Consequences.** A repeated answer costs one more call instead of an attempt. If the second answer is the same again, it is checked and the attempt is lost.
