@@ -76,6 +76,7 @@ async def _ask(
         "files": {},
         "other_files": [path for path in sorted(snapshot.paths) if PurePosixPath(path).suffix in SOURCE_SUFFIXES][:500],
         "packages": sorted({f"{item.id} {item.version}" for item in rules.packages(snapshot.texts(rules.is_msbuild))}),
+        "usings_outside_the_files": outside_usings(snapshot),
         "history": earlier_attempts(state.get("history", []))[-SHOWN_ATTEMPTS:],
         "repeats": sum(entry.get("repeated", False) for entry in state.get("history", [])),
     }
@@ -100,6 +101,25 @@ async def _ask(
         if proposal.edits or proposal.packages or not wanted or reads == MAX_READS:
             return proposal, usage
         shown, reads = [*wanted, *shown], reads + 1
+
+
+_GLOBAL_USING = re.compile(r"^[ \t]*global\s+using\s+[^;\n]+;", re.MULTILINE)
+_USING_ITEM = re.compile(r"<Using\b[^>]*>")
+_IMPLICIT_USINGS = re.compile(r"<ImplicitUsings>\s*(?:enable|true)\s*<", re.IGNORECASE)
+
+
+def outside_usings(snapshot: Snapshot) -> dict[str, list[str]]:
+    """{file: usings} that hold for whole projects. A model cannot see them in the file that it edits."""
+    found = {}
+    for path, text in snapshot.texts(lambda path: path.endswith(".cs") or rules.is_msbuild(path)).items():
+        if path.endswith(".cs"):
+            usings = [" ".join(match.split()) for match in _GLOBAL_USING.findall(text)]
+        else:
+            usings = ["ImplicitUsings is on"] if _IMPLICIT_USINGS.search(text) else []
+            usings += _USING_ITEM.findall(text)
+        if usings:
+            found[path] = usings
+    return found
 
 
 def with_code(items: list[dict], snapshot: Snapshot) -> list[dict]:

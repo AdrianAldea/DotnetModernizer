@@ -24,7 +24,15 @@ from modernizer.upgrade.assessment import Config, find_targets
 from modernizer.upgrade.compare import expectations, find_problems, is_better, without_errors
 from modernizer.upgrade.fixer import Edit, LiveFixer, PackageChange, Proposal, create_fixer, guard
 from modernizer.upgrade.graph import frameworks_to_run
-from modernizer.upgrade.repair import ask_for_fix, change_packages, earlier_attempts, repeated, why_not_add, with_code
+from modernizer.upgrade.repair import (
+    ask_for_fix,
+    change_packages,
+    earlier_attempts,
+    outside_usings,
+    repeated,
+    why_not_add,
+    with_code,
+)
 from modernizer.upgrade.report import evidence, group_findings
 from modernizer.upgrade.scan import compiled_together, without_solved
 from modernizer.upgrade.workspace import Snapshot, Workspace
@@ -860,6 +868,23 @@ async def test_an_answer_that_cannot_help_is_asked_for_again(tmp_path, first):
 
     helpful = Fixer(other)
     assert (await ask_for_fix(helpful, *arguments))[0] == other and len(helpful.requests) == 1
+
+
+def test_usings_outside_of_a_file_are_found(tmp_path):
+    project = "<Project><PropertyGroup><ImplicitUsings>{}</ImplicitUsings></PropertyGroup>{}</Project>"
+    files = {
+        "A/A.csproj": project.format("enable", '<ItemGroup><Using Include="Shop.Data" /></ItemGroup>'),
+        "B/B.csproj": project.format("disable", ""),
+        "B/Usings.cs": "global using System.Text;\n  global using static  System.Math;\nusing System;\n",
+        "B/Code.cs": "using System.Linq;\n// global using System.IO;\n",
+    }
+    for name, text in files.items():
+        (tmp_path / "app" / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / "app" / name).write_text(text)
+    assert outside_usings(Snapshot(Workspace.create(tmp_path / "app", tmp_path / "work"))) == {
+        "A/A.csproj": ["ImplicitUsings is on", '<Using Include="Shop.Data" />'],
+        "B/Usings.cs": ["global using System.Text;", "global using static System.Math;"],
+    }
 
 
 async def test_a_message_is_asked_with_the_files_it_names(tmp_path):

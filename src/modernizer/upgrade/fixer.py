@@ -25,6 +25,8 @@ output or tests is a defect.
 - Never hide a problem: no pragma, no suppressed warnings, no empty catch, no changed or removed tests.
 - `edits` replace `old` with `new` in one file. `old` must appear exactly once in the file, with the same \
 whitespace. To create a file, use an empty `old`.
+- If your code needs a namespace, add its `using` with a further edit. It must be in the same file, unless \
+`usings_outside_the_files` lists it for the project of that file.
 - If you need to see a file that is not shown, put its path in `read` and leave `edits` empty.
 - `history` lists your earlier attempts. Undone edits are not in the files. `caused` is what went wrong with \
 them, with line numbers of the edited file. Do not repeat such an edit: correct it.
