@@ -12,7 +12,7 @@ LangGraph workflow, two MCP servers, retrieval, reflection, approval, checkpoint
 - [x] Tokens, API retries, hidden connection string passwords
 - [x] Local models with Ollama, so a live run needs no key
 - [x] Choose a local model in the web app
-- [ ] Run a live model on the sample and publish the pass rate. Runs with `qwen3:8b` and `devstral:24b` on both samples are in the README. Open: newer models, and more runs
+- [ ] Run a live model on the sample and publish the pass rate. Runs with three local models on both samples are in the README. Open: more runs
 
 ## Phase 3: version upgrades (done, except live results)
 - [x] .NET Framework 4.x, .NET Core 1.0 to 3.1 and .NET 5 to 10 as source, .NET 8 to 11 as target
@@ -24,7 +24,7 @@ LangGraph workflow, two MCP servers, retrieval, reflection, approval, checkpoint
 - [x] Notice fixes that are already in the file, and steer the model to the open problem
 - [x] Solve clashes between own extension methods and new ones in .NET without a model
 - [x] Compare edge cases of the methods that the model changed, because tests and output miss some mistakes
-- [ ] Repeat the comparison of the local models with the check of edge cases. Done for `qwen3:8b` on two projects, open for `devstral:24b`
+- [x] Repeat the comparison of the local models with the check of edge cases, see the README
 - [ ] Upgrade a real solution with a live model and publish the result
 - [ ] Benchmark with recorded and live results, like the one for rewrites
 - [ ] Private NuGet feeds
