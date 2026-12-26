@@ -287,7 +287,9 @@ async def test_changed_methods_are_called_with_edge_cases(tmp_path, sdks):
         ("Zoo.cs", changed, ZOO),
     )
     fixer = Scripted(first, second)
-    state = await run_graph(tmp_path, project, fixer=fixer, checks=[{"project": "App.csproj", "args": ["1e12"]}])
+    state = await run_graph(
+        tmp_path, project, fixer=fixer, max_attempts=1, checks=[{"project": "App.csproj", "args": ["1e12"]}]
+    )
 
     asked = "\n".join(item["message"] for item in fixer.requests[1]["problems"])
     assert {item["kind"] for item in fixer.requests[1]["problems"]} == {"edge"}
@@ -298,6 +300,11 @@ async def test_changed_methods_are_called_with_edge_cases(tmp_path, sdks):
     assert "Shop.Boundary(7331) before: 0 | now: 1" in asked, "the numbers in the code are tried too"
     assert len(fixer.requests[1]["problems"]) == 5, "the other methods still do the same"
 
+    originals = fixer.requests[1]["original_files_with_the_right_results"]
+    assert set(originals) == {"Cast.cs", "Zoo.cs"} and "=> (int)value;" in originals["Cast.cs"]
+    assert "original_files_with_the_right_results" not in fixer.requests[0]
+
+    # The second attempt is an extra one, because only one was allowed.
     history = {entry["attempt"]: entry for entry in state["history"] if entry["event"] == "kept"}
     assert [len(history[attempt]["problems"]) for attempt in (1, 2)] == [5, 0]
     assert re.search(r"So did 1 changed method in \d+ edge cases\.$", evidence(state))
@@ -341,7 +348,7 @@ public static class Program
 """
     project = write(tmp_path / "app", {"App.csproj": text, "Program.cs": code})
     fix = proposal(("Program.cs", "return (int)weight", "return weight > int.MaxValue ? int.MinValue : (int)weight"))
-    state = await run_graph(tmp_path, project, fixer=Scripted(fix), max_attempts=1)
+    state = await run_graph(tmp_path, project, fixer=Scripted(fix, proposal(), proposal()), max_attempts=1)
     (problem,) = state["problems"]
     assert problem["kind"] == "edge", state["edges"]
     assert "Program.Grams(NaN) before: -2147483648 | now: 0" in problem["message"]

@@ -10,7 +10,7 @@ from pathlib import PurePosixPath
 from ..knowledge import KnowledgeBase
 from ..policy import redact
 from . import rules
-from .compare import next_to_solve
+from .compare import edge_cases
 from .fixer import Fixer, PackageChange, Proposal
 from .legacy import Lookup
 from .workspace import SOURCE_SUFFIXES, Snapshot
@@ -24,14 +24,19 @@ def add_usage(left: dict, right: dict) -> dict:
 
 
 async def ask_for_fix(
-    fixer: Fixer, knowledge: KnowledgeBase, snapshot: Snapshot, state: dict, attempt: int, findings: list[dict]
+    fixer: Fixer,
+    knowledge: KnowledgeBase,
+    snapshot: Snapshot,
+    state: dict,
+    attempt: int,
+    problems: list[dict],
+    findings: list[dict],
 ) -> tuple[Proposal, dict]:
     """Return the proposal and the usage. The model may ask for more files a few times before it decides.
 
-    `findings` are the known breaking changes that are in the code now.
+    `problems` are the ones to solve now, and `findings` are the known breaking changes that are in the code now.
     """
     assessment = state["assessment"]
-    problems = next_to_solve(state["problems"])
     request = {
         "upgrade": rules.describe_path(assessment["source"], assessment["target"]),
         "attempt": attempt,
@@ -44,6 +49,10 @@ async def ask_for_fix(
         "history": earlier_attempts(state.get("history", [])),
         "repeats": sum(entry.get("repeated", False) for entry in state.get("history", [])),
     }
+    if edges := edge_cases(problems):
+        # The model sees only its own code otherwise, and keeps the line that causes the difference.
+        original, names = Snapshot(snapshot.workspace), dict.fromkeys(item["file"] for item in edges)
+        request["original_files_with_the_right_results"] = _shown(list(names), original.read)
     # Also the files whose finding is gone, because an earlier fix there can be wrong.
     shown, usage, reads = _files_to_show(problems, findings + assessment["findings"], snapshot.paths), {}, 0
     while True:

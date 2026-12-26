@@ -108,7 +108,7 @@ The model can also run on your own PC, see [local models](#local-models-with-oll
 
 `samples/net6-bookings` has unit tests and no recorded answers. .NET 8 changes nothing there. On .NET 10, one test fails, and the report names it.
 
-**Methods that the AI changed are also called with edge cases**, such as zero, NaN, empty texts and very large numbers, on the old and the new version. Tests and output miss some mistakes that this finds. The report shows each call with another result. Whether such a value can occur in your program is for you to decide.
+**Methods that the AI changed are also called with edge cases**, such as zero, NaN, empty texts and very large numbers, on the old and the new version. Tests and output miss some mistakes that this finds. The model gets two extra attempts to correct them. The report shows each call that still has another result. Whether such a value can occur in your program is for you to decide.
 
 **If nothing can be compared, the report says that the result only compiles.** Programs run without network, so checks that need a database or another service cannot work.
 

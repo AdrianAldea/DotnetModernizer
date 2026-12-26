@@ -203,7 +203,8 @@ def _parser() -> argparse.ArgumentParser:
     upgrade.add_argument("project", type=Path)
     upgrade.add_argument("--to", default=str(RECOMMENDED), help=f"Target version (default: {RECOMMENDED})")
     upgrade.add_argument("--model", help='provider:model to fix problems with, or "none" to only report them')
-    upgrade.add_argument("--max-attempts", type=int, help=f"Default: {DEFAULT_ATTEMPTS['upgrade']}")
+    attempts_help = f"Default: {DEFAULT_ATTEMPTS['upgrade']}. Edge cases of changed methods can add two more"
+    upgrade.add_argument("--max-attempts", type=int, help=attempts_help)
     upgrade.add_argument(
         "--check",
         action="append",

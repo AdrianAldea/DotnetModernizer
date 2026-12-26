@@ -56,7 +56,7 @@ flowchart TD
 - **Known breaking changes** come from Roslyn rules in `BreakingChanges.cs`. They cover changes that still compile, because the compiler reports the others. Notes in `knowledge/upgrade/` explain each one, with the version that introduced it.
 - **A fix must improve the result.** If a change makes it worse, it is undone, and the model sees its edits together with what they caused. Building counts most, then the number of differences, then obsolete APIs.
 - **One bad edit does not cost the good ones.** If only some of the changed files do not compile, the change is tried once more without them ([ADR 17](adr/0017-keep-the-part-of-a-fix-that-builds.md)).
-- **Edge cases of changed methods are compared too.** Tests and output show only some values. So every method that the model changed is called with up to 400 made-up arguments, on the old and the new version ([ADR 20](adr/0020-edge-cases-for-changed-methods.md)).
+- **Edge cases of changed methods are compared too.** Tests and output show only some values. So every method that the model changed is called with up to 400 made-up arguments, on the old and the new version. The model gets two extra attempts for the differences ([ADR 20](adr/0020-edge-cases-for-changed-methods.md)).
 - **The model works with limits.** It can read files, replace exact text in source files and choose an existing version of a package that is already used. It cannot change project files, hide warnings, or touch tests that compile.
 
 ### .NET Framework
