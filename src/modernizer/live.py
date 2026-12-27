@@ -87,7 +87,7 @@ class LiveRuns:
             "kind": settings.kind,
             "model": settings.model,
             "sandbox": settings.sandbox,
-            "out": str(settings.out),
+            "out": run["out"],
             "status": "running" if activity.is_running else "failed" if activity.error else run["status"],
             "error": activity.error,
             "warning": activity.warning,

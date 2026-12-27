@@ -18,6 +18,7 @@ Two workflows share the same tools, checkpoints, sandbox and web app. [Upgrade](
 | `upgrade/clashes.py` | Solves clashes between own extension methods and new ones in .NET, without a model |
 | `upgrade/repair.py` | Collects what the model gets to see, and checks its package changes |
 | `upgrade/fixer.py` | The recorded and the live model for fixes, and the check of every edit |
+| `upgrade/conversation.py` | What a person writes to the model after an upgrade, and what it answers |
 | `upgrade/workspace.py` | Private copy of the solution, patch, encodings and line endings |
 | `graph.py`, `planner.py`, `project.py` | The rewrite workflow, its order and its input |
 | `characterization.py` | Writes the harness of a behavior check from a list of inputs |
@@ -59,6 +60,7 @@ flowchart TD
 - **A fix must improve the result.** If a change makes it worse, it is undone, and the model sees its edits together with what they caused. Building counts most, then the number of differences, then obsolete APIs.
 - **One bad edit does not cost the good ones.** If only some of the changed files do not compile, the change is tried once more without them ([ADR 17](adr/0017-keep-the-part-of-a-fix-that-builds.md)).
 - **Edge cases of changed methods are compared too.** Tests and output show only some values. So every method that the model changed is called with up to 400 made-up arguments, on the old and the new version. The model gets two extra attempts for the differences ([ADR 20](adr/0020-edge-cases-for-changed-methods.md)).
+- **A person can write to the model afterwards**, in the web app. It answers, or tries up to three more times from the current files. Every change passes the same checks ([ADR 24](adr/0024-write-to-the-model-after-an-upgrade.md)).
 - **The model works with limits.** It can read files, replace exact text in source files and choose an existing version of a package that is already used. It cannot change project files, hide warnings, or touch tests that compile.
 
 ### .NET Framework

@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 from .compare import blocking, compared
+from .conversation import result_number
 from .frameworks import label, since
 from .workspace import Workspace
 
@@ -61,6 +62,12 @@ def describe(values: dict) -> dict:
     ]
     result["failing_before"] = (values.get("baseline") or {}).get("failing", [])
     return result
+
+
+def folder(out: Path, state: dict) -> Path:
+    """A new result does not replace an earlier one, because the person may already have edited those files."""
+    number = result_number(state.get("history") or [])
+    return out / f"after-message-{number}" if number else out
 
 
 def _list(title: str, items: list[str], intro: str = "") -> list[str]:
@@ -155,6 +162,10 @@ def _code_changes(history: list[dict]) -> list[str]:
     results = {entry["attempt"]: entry for entry in history if entry["event"] in ("kept", "undone")}
     lines = []
     for entry in history:
+        if entry["event"] == "asked":
+            lines += ["", "### Message to the AI", "", *(f"> {line}" for line in entry["message"].splitlines())]
+        elif entry["event"] == "answered":
+            lines += ["", "### Answer without a change", "", entry["explanation"]]
         if entry["event"] not in ("proposed", "rejected"):
             continue
         result = results.get(entry["attempt"])

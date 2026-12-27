@@ -12,13 +12,13 @@ import uvicorn
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .catalog import Catalog, Offer
 from .live import Busy, LiveRuns
 from .model_choice import ModelChoice
-from .runs import REPOSITORY, RunStore, Settings
+from .runs import REPOSITORY, RunStore, Settings, add_message
 from .tools import Toolbox
 from .upgrade.fixer import default_model
 from .upgrade.frameworks import OLDEST_TARGET, RECOMMENDED, SUPPORT_ENDS, parse_target
@@ -41,6 +41,11 @@ class NewModel(BaseModel):
 
 class Decision(BaseModel):
     approved: bool
+
+
+class Message(BaseModel):
+    text: str = Field(max_length=4000, pattern=r"\S")
+    only_answer: bool = False  # a question, so nothing may be changed
 
 
 def create_app(store: RunStore, catalog: Catalog, out: Path, options: dict, toolbox=Toolbox) -> FastAPI:
@@ -168,6 +173,17 @@ def create_app(store: RunStore, catalog: Catalog, out: Path, options: dict, tool
     async def resume(run_id: str) -> dict:
         if (await describe(run_id))["status"] not in ("paused", "failed"):
             raise HTTPException(409, "This run cannot be continued.")
+        live.start(run_id)
+        return {"id": run_id}
+
+    @app.post("/api/runs/{run_id}/messages", status_code=202)
+    async def write(run_id: str, message: Message) -> dict:
+        find(run_id)
+        live.require_idle()
+        try:
+            await add_message(store, run_id, message.text.strip(), only_answer=message.only_answer)
+        except ValueError as error:
+            raise HTTPException(409, str(error)) from None
         live.start(run_id)
         return {"id": run_id}
 

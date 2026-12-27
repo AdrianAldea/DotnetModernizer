@@ -39,12 +39,15 @@ export function App() {
     return () => clearInterval(timer);
   }, [isRunning, refresh]);
 
+  /** Returns whether it worked. */
   const attempt = async (action: () => Promise<void>) => {
     try {
       setProblem("");
       await action();
+      return true;
     } catch (error) {
       setProblem((error as Error).message);
+      return false;
     }
   };
 
@@ -74,7 +77,9 @@ export function App() {
         </p>
       )}
       {run?.kind === "migration" && <RunView run={run} {...actions!} />}
-      {run?.kind === "upgrade" && <UpgradeView run={run} {...actions!} />}
+      {run?.kind === "upgrade" && (
+        <UpgradeView run={run} {...actions!} onWrite={(text, onlyAnswer) => act(() => api.write(run.id, text, onlyAnswer))} />
+      )}
       {!runId && overview && (
         <StartView
           overview={overview}

@@ -9,7 +9,7 @@ from pathlib import PurePosixPath
 
 from ..knowledge import KnowledgeBase
 from ..policy import redact
-from . import rules
+from . import conversation, rules
 from .compare import edge_cases
 from .fixer import Fixer, PackageChange, Proposal
 from .legacy import Lookup
@@ -17,6 +17,7 @@ from .workspace import SOURCE_SUFFIXES, Snapshot
 
 SHOWN_CHARACTERS = 120_000
 MAX_READS = 3
+SHOWN_ATTEMPTS = 8  # a long conversation must still fit into the context of a local model
 
 
 def add_usage(left: dict, right: dict) -> dict:
@@ -75,14 +76,24 @@ async def _ask(
         "files": {},
         "other_files": [path for path in sorted(snapshot.paths) if PurePosixPath(path).suffix in SOURCE_SUFFIXES][:500],
         "packages": sorted({f"{item.id} {item.version}" for item in rules.packages(snapshot.texts(rules.is_msbuild))}),
-        "history": earlier_attempts(state.get("history", [])),
+        "usings_outside_the_files": outside_usings(snapshot),
+        "history": earlier_attempts(state.get("history", []))[-SHOWN_ATTEMPTS:],
         "repeats": sum(entry.get("repeated", False) for entry in state.get("history", [])),
     }
+    named, changed_files = [], []
+    if message := conversation.for_model(state.get("history", [])):
+        others = [item for item in state["problems"] if item not in problems]
+        request |= message | {"other_open_problems": with_code(others[:10], snapshot)}
+        said = [message["message"], *(item["text"] for item in message["earlier_conversation"])]
+        named = _files_named_in(said, snapshot.paths)
+        # The person can mean a problem that is not listed, and most likely in code that the model wrote.
+        changed_files = _files_of_model(state["history"])
     if edge_files:
         # The model sees only its own code otherwise, and keeps the line that causes the difference.
         request["original_files_with_the_right_results"] = _shown(edge_files, Snapshot(snapshot.workspace).read)
     # Also the files whose finding is gone, because an earlier fix there can be wrong.
     shown, usage, reads = _files_to_show(problems, findings + assessment["findings"], snapshot.paths), {}, 0
+    shown = list(dict.fromkeys([*named, *shown, *(path for path in changed_files if path in snapshot.paths)]))
     while True:
         proposal, used = await fixer.propose(request | {"files": _shown(shown, snapshot.read)}, assessment["source"])
         usage = add_usage(usage, used.model_dump())
@@ -90,6 +101,25 @@ async def _ask(
         if proposal.edits or proposal.packages or not wanted or reads == MAX_READS:
             return proposal, usage
         shown, reads = [*wanted, *shown], reads + 1
+
+
+_GLOBAL_USING = re.compile(r"^[ \t]*global\s+using\s+[^;\n]+;", re.MULTILINE)
+_USING_ITEM = re.compile(r"<Using\b[^>]*>")
+_IMPLICIT_USINGS = re.compile(r"<ImplicitUsings>\s*(?:enable|true)\s*<", re.IGNORECASE)
+
+
+def outside_usings(snapshot: Snapshot) -> dict[str, list[str]]:
+    """{file: usings} that hold for whole projects. A model cannot see them in the file that it edits."""
+    found = {}
+    for path, text in snapshot.texts(lambda path: path.endswith(".cs") or rules.is_msbuild(path)).items():
+        if path.endswith(".cs"):
+            usings = [" ".join(match.split()) for match in _GLOBAL_USING.findall(text)]
+        else:
+            usings = ["ImplicitUsings is on"] if _IMPLICIT_USINGS.search(text) else []
+            usings += _USING_ITEM.findall(text)
+        if usings:
+            found[path] = usings
+    return found
 
 
 def with_code(items: list[dict], snapshot: Snapshot) -> list[dict]:
@@ -220,6 +250,24 @@ def _files_to_show(problems: list[dict], findings: list[dict], known: set[str]) 
         text = "\n".join(item["message"] for item in problems)
         paths += [path for path in sorted(known) if path.endswith(".cs") and f"/{path}:line" in text]
     return [path for path in dict.fromkeys(paths) if path in known]
+
+
+def _files_named_in(texts: list[str], known: set[str]) -> list[str]:
+    """The source files that these texts name, with or without their folder. Files of the first text come first."""
+    sources = [path for path in sorted(known) if PurePosixPath(path).suffix in SOURCE_SUFFIXES]
+    found = []
+    for text in texts:
+        text = text.replace("\\", "/").lower()
+        for path in sources:
+            name = re.escape(PurePosixPath(path).name.lower())
+            if path.lower() in text or re.search(rf"(?<![\w./-]){name}(?!\w)", text):
+                found.append(path)
+    return list(dict.fromkeys(found))
+
+
+def _files_of_model(history: list[dict]) -> list[str]:
+    """The files that it changed or tried to change, the latest first."""
+    return list(dict.fromkeys(path for entry in reversed(history) for path in entry.get("edited", [])))
 
 
 def _shown(paths: list[str], read: Callable[[str], str]) -> dict[str, str]:

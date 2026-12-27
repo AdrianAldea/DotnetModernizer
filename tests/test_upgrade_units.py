@@ -24,7 +24,15 @@ from modernizer.upgrade.assessment import Config, find_targets
 from modernizer.upgrade.compare import expectations, find_problems, is_better, without_errors
 from modernizer.upgrade.fixer import Edit, LiveFixer, PackageChange, Proposal, create_fixer, guard
 from modernizer.upgrade.graph import frameworks_to_run
-from modernizer.upgrade.repair import ask_for_fix, change_packages, earlier_attempts, repeated, why_not_add, with_code
+from modernizer.upgrade.repair import (
+    ask_for_fix,
+    change_packages,
+    earlier_attempts,
+    outside_usings,
+    repeated,
+    why_not_add,
+    with_code,
+)
 from modernizer.upgrade.report import evidence, group_findings
 from modernizer.upgrade.scan import compiled_together, without_solved
 from modernizer.upgrade.workspace import Snapshot, Workspace
@@ -862,6 +870,51 @@ async def test_an_answer_that_cannot_help_is_asked_for_again(tmp_path, first):
     assert (await ask_for_fix(helpful, *arguments))[0] == other and len(helpful.requests) == 1
 
 
+def test_usings_outside_of_a_file_are_found(tmp_path):
+    project = "<Project><PropertyGroup><ImplicitUsings>{}</ImplicitUsings></PropertyGroup>{}</Project>"
+    files = {
+        "A/A.csproj": project.format("enable", '<ItemGroup><Using Include="Shop.Data" /></ItemGroup>'),
+        "B/B.csproj": project.format("disable", ""),
+        "B/Usings.cs": "global using System.Text;\n  global using static  System.Math;\nusing System;\n",
+        "B/Code.cs": "using System.Linq;\n// global using System.IO;\n",
+    }
+    for name, text in files.items():
+        (tmp_path / "app" / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / "app" / name).write_text(text)
+    assert outside_usings(Snapshot(Workspace.create(tmp_path / "app", tmp_path / "work"))) == {
+        "A/A.csproj": ["ImplicitUsings is on", '<Using Include="Shop.Data" />'],
+        "B/Usings.cs": ["global using System.Text;", "global using static System.Math;"],
+    }
+
+
+async def test_a_message_is_asked_with_the_files_it_names(tmp_path):
+    (tmp_path / "app/Web").mkdir(parents=True)
+    for name in ("Web/Startup.cs", "Web/MyStartup.cs", "Code.cs", "Other.cs", "App.csproj"):
+        (tmp_path / "app" / name).write_text(name)
+    snapshot = Snapshot(Workspace.create(tmp_path / "app", tmp_path / "work"))
+    edited = {"attempt": 1, "event": "proposed", "explanation": "", "edits": [], "reasons": [], "edited": ["Code.cs"]}
+    asked = {"attempt": 1, "event": "asked", "message": "startup.cs is wrong, and App.csproj too"}
+    answered = {"attempt": 1, "event": "answered", "explanation": "I see."}
+    behavior, obsolete = problem("before | now"), problem("old API", "obsolete")
+    assessment = {"source": 6, "oldest": 6, "target": 10, "findings": []}
+    requests = []
+
+    class Recorder:
+        async def propose(self, request, source):
+            requests.append(request)
+            return Proposal(explanation="", read=[], edits=[], packages=[]), Usage()
+
+    for history in ([edited], [edited, asked], [edited, asked, answered, asked | {"message": "And now?"}]):
+        state = {"assessment": assessment, "history": history, "problems": [behavior, obsolete]}
+        await ask_for_fix(Recorder(), KnowledgeBase(None, None), snapshot, state, 2, [behavior], [])
+    without, first, second = requests
+    assert "message" not in without and without["files"] == {}
+    assert list(first["files"]) == ["Web/Startup.cs", "Code.cs"], "the named one, then the one that the model changed"
+    assert first["earlier_conversation"] == [] and first["other_open_problems"] == [obsolete]
+    assert second["message"] == "And now?" and list(second["files"]) == ["Web/Startup.cs", "Code.cs"]
+    assert [item["text"] for item in second["earlier_conversation"]] == [asked["message"], "I see."]
+
+
 def test_problems_come_with_their_line(tmp_path):
     (tmp_path / "app").mkdir()
     (tmp_path / "app/A.cs").write_text("class A\n{\n    int x;\n}\n")
@@ -923,6 +976,15 @@ def test_a_file_with_an_edit_that_does_not_fit_is_left_out(file, old, new, reaso
     assert "src/B.cs" in applied.files and file not in applied.files, "also without the edits that do fit"
     assert reason in " ".join(applied.skipped) and applied.rejected == []
     assert (applied.review == []) == (file == "src/A.cs")
+
+
+def test_an_edit_that_only_removes_code_is_not_in_the_file_yet():
+    text = "return Math.Abs(value) + 0;"
+    edit = Edit(file="A.cs", old="Math.Abs(value) + 0", new="Math.Abs(value)")
+    applied = guard(
+        Proposal(explanation="", read=[], edits=[edit], packages=[]), lambda _: text, {"A.cs"}, set(), set()
+    )
+    assert applied.files == {"A.cs": "return Math.Abs(value);"}
 
 
 def test_an_edit_that_fits_two_places_names_them():

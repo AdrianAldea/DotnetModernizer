@@ -65,6 +65,8 @@ uv run modernizer serve samples/net6-warehouse
 
 Open <http://localhost:8000>. To work on another solution, use **Load a project** on that page: paste the path of its folder, or browse to it. The page can only load folders below your home folder. For others, start it with `--root`, for example `uv run modernizer serve --root /mnt/c/code`.
 
+When an upgrade by a live model has ended, you can **write to the AI** on its page, for example "Startup.cs still accepts numbers as text. Fix it in another way." It answers, or tries again from the current files, and every change is built and compared like before.
+
 For the terminal, use `uv run modernizer upgrade samples/net6-warehouse`; it needs neither Node nor the `web` extra.
 
 The demo needs no API key. It plays back recorded AI answers. One of them is wrong on purpose: it replaces the obsolete password API with a stronger algorithm. That compiles, but every stored password would stop working. The comparison catches it.
